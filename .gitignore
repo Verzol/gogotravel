@@ -1,0 +1,14 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor / tooling local state
+.claude/settings.local.json
+.vscode/
+.idea/
+
+# Env files anywhere in the repo (frontend/ and supabase/ have their own
+# .gitignore too; this is a repo-wide safety net)
+.env
+.env.*
+!.env.example

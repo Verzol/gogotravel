@@ -5,10 +5,10 @@
 |---|---|
 | **Document** | Business Requirements Document |
 | **Product** | GoGoTravel |
-| **Version** | 0.1 (Draft — Brainstorm stage) |
+| **Version** | 0.2 |
 | **Author** | Project owner |
-| **Last updated** | 2026-07-23 |
-| **Status** | Draft for review |
+| **Last updated** | 2026-07-27 |
+| **Status** | Approved for build (v1) |
 
 > **What this doc is:** the *why* and *what* at a business level — the problem, who it's for, goals, scope, and how we'll know it worked. It intentionally avoids feature detail (see the PRD) and technical design (see the Architecture doc).
 
@@ -60,7 +60,7 @@ Existing tools each solve only part of this: spreadsheets are flexible but ugly 
 ### In scope (v1)
 - User accounts and authentication
 - Creating and managing trips
-- Inviting members with roles (organizer / editor / viewer)
+- Inviting members with roles (organizer / editor / viewer) via shareable invite links
 - Day-by-day timeline of activities
 - Places to visit shown on a map
 - Shared expense tracking with per-person splitting
@@ -75,6 +75,8 @@ Existing tools each solve only part of this: spreadsheets are flexible but ugly 
 - Currency conversion at live FX rates (single trip currency for v1)
 - Offline mode
 - Integrations (Google Calendar, email booking parsing, etc.)
+- Email-delivered invitations (v1 uses shareable invite links; no email-sending service)
+- Expense participants without accounts ("ghost" members) — everyone in a split must be a signed-up trip member
 
 > Out-of-scope items are candidates for later phases, not rejections.
 
@@ -105,6 +107,8 @@ For a validation-stage product, focus on engagement over revenue:
 | Expenses logged per trip | Is the money feature used? | Multiple expenses per active trip |
 | Return visits by non-organizers | Is it valuable beyond the organizer? | Members open the trip more than once |
 | Qualitative feedback | *Why* people love/leave | Direct quotes from testers |
+
+**How measured (v1):** all quantitative metrics are SQL queries against our own tables (trips, trip_members, activities, expenses) — no analytics tool at validation scale. "Return visits" is tracked via a lightweight `last_seen_at` timestamp updated when a member opens a trip. Revisit (e.g. PostHog) only if funnel/drop-off insight becomes necessary.
 
 ---
 
@@ -149,11 +153,18 @@ These are business-level requirements; the PRD breaks them into features and acc
 
 ---
 
-## 10. Open Questions
+## 10. Decisions & Open Questions
 
-- Should the shared view be **public-by-link** (no login) or **invite-only**? (Leaning public-by-link for reach.)
+**Resolved (2026-07-27):**
+- Shared view is **public-by-link** (no login required) — maximizes reach; mitigates the "whole group must join" risk (§8).
+- **Single currency per trip** for v1 — confirmed.
+- **Invitations are link-only** in v1 (no email sending) — matches how groups communicate (paste in group chat) and avoids an email-service dependency.
+- **Accounts only** in expense splits — no ghost members in v1; the public share view covers passive participants.
+- **Removing a member preserves their financial records** — access is revoked but their expenses/shares remain so balances stay correct.
+- **Metrics are measured with SQL** against our own database (see §6) — no analytics tool in v1.
+
+**Still open (validation questions, answered by usage):**
 - What's the smallest set of features that makes a group *choose this over their group chat*?
-- Single currency per trip for v1 — acceptable? (Assumed yes.)
 
 ---
 

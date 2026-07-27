@@ -5,9 +5,9 @@
 |---|---|
 | **Document** | Architecture / Technical Design Document |
 | **Product** | GoGoTravel |
-| **Version** | 0.1 (Draft — Brainstorm stage) |
-| **Last updated** | 2026-07-23 |
-| **Status** | Draft for review |
+| **Version** | 0.2 |
+| **Last updated** | 2026-07-27 |
+| **Status** | Approved for build (v1) |
 | **Related** | 01-BRD.md · 02-PRD.md |
 
 > **What this doc is:** the *how* — technology choices, data model, system components, and key flows that realize the features in the PRD. Decisions here are optimized for a solo developer shipping a lean, real, validation-stage product.
@@ -87,6 +87,7 @@ flowchart TD
 erDiagram
     USER ||--o{ TRIP_MEMBER : "is"
     TRIP ||--o{ TRIP_MEMBER : "has"
+    TRIP ||--o{ TRIP_INVITE : "has"
     TRIP ||--o{ DAY : "contains"
     DAY ||--o{ ACTIVITY : "contains"
     TRIP ||--o{ PLACE : "has"
@@ -124,6 +125,15 @@ erDiagram
         uuid user_id FK
         string role
         string attendance
+    }
+    TRIP_INVITE {
+        uuid id PK
+        uuid trip_id FK
+        uuid token
+        string role
+        uuid created_by FK
+        timestamp expires_at
+        timestamp revoked_at
     }
     DAY {
         uuid id PK
@@ -185,6 +195,7 @@ erDiagram
 
 - **Trip** — top-level container. Holds date range, single `currency`, and public-share fields (`is_public`, `public_slug`).
 - **TripMember** — join table between User and Trip. Carries `role` (`owner`/`editor`/`viewer`) and `attendance` (`going`/`maybe`/`no`). All authorization keys off this table.
+- **TripInvite** — a shareable invite link (v1 has no email invitations). The `token` maps a URL to a trip with a baked-in `role`; the owner can revoke (`revoked_at`) or expire it. Joining is done via a `SECURITY DEFINER` RPC (`join_trip_by_invite`), so invitees never read this table directly.
 - **Day** — auto-created for each date in the trip range; the timeline's backbone.
 - **Activity** — the central object. Belongs to a Day, optionally links to a Place and to Expenses. Has `status` (`idea`/`maybe`/`confirmed`) and `sort_order` for drag-and-drop.
 - **Place** — a map pin; can be referenced by activities.
@@ -204,10 +215,21 @@ This is what makes the app feel like one tool instead of four.
 Access is enforced in Postgres, not just the UI:
 
 - A row in `TRIP`, `DAY`, `ACTIVITY`, `PLACE`, `EXPENSE`, etc. is readable/writable only if the requesting user has a matching `TRIP_MEMBER` row for that trip.
-- **Role checks** in RLS policies gate writes: only `owner`/`editor` may modify itinerary; only `owner` may manage members or delete the trip.
-- **Public share** is the one exception: if `trip.is_public = true`, a read-only projection is exposed via `public_slug` **without** authentication — but it excludes member PII and (optionally) budget detail.
+- **Role checks** in RLS policies gate writes: only `owner`/`editor` may modify itinerary; only `owner` may manage members, invites, or delete the trip. One deliberate exception per the PRD (§2): **viewers may insert expenses** they paid — Phase 2's expense policies must allow member-wide INSERT, not just owner/editor.
+- **Public share** is the one exception to members-only reads: if `trip.is_public = true`, a read-only projection is exposed via `public_slug` **without** authentication. This is implemented in Phase 4 as a **separate sanitized projection** (`SECURITY DEFINER` view or RPC keyed on the slug) that excludes member PII and (optionally) budget detail. The base-table policies stay members-only — anon users never select raw rows.
 
 > Enforcing at the DB layer means a bug in the UI can't leak another group's trip.
+
+### 5.1 Implementation pattern (established in Phase 1)
+
+These conventions exist because of real Postgres/Supabase pitfalls — follow them for every new table:
+
+- **RLS helpers are `SECURITY DEFINER` functions in a `private` schema** (`private.is_trip_member`, `private.has_trip_role`, `private.is_trip_owner`, `private.day_trip_id`). A policy that subqueries its own table (e.g. `trip_members` policy reading `trip_members`) causes Postgres's *"infinite recursion detected in policy"* error; definer functions bypass RLS and break the cycle. They live in `private` so PostgREST doesn't expose them as RPC endpoints.
+- **RLS can't restrict columns**, so row-level UPDATE grants get trigger guards where needed: the `trip_members_guard` trigger lets members update their own `attendance` while blocking them from escalating their own `role`.
+- **Profile rows are created by trigger, not by clients**: `handle_new_user()` on `auth.users` inserts the `users` row at signup. There is deliberately no INSERT policy on `users`.
+- **Privileged flows are `SECURITY DEFINER` RPCs**, not permissive policies: `join_trip_by_invite(token)` validates the invite and inserts the membership, so `trip_invites` stays owner-only readable.
+- **Every write policy has an explicit `WITH CHECK`**, and every new table enables RLS + policies in the same migration as the table itself.
+- **Money survives membership changes**: `expense`/`expense_share` rows reference `users` (not `trip_members`), so removing a member revokes access but preserves the group's balances (PRD F6).
 
 ---
 
@@ -219,6 +241,13 @@ Access is enforced in Postgres, not just the UI:
 3. Server generates one `DAY` per date in `[start_date, end_date]`.
 4. Redirect to trip timeline.
 
+### 6.1b Invite & join (link-only in v1)
+1. Owner generates an invite link (insert `TRIP_INVITE` with role `editor` or `viewer`); the app renders it as `/join/<token>`.
+2. Owner pastes the link into the group chat.
+3. Recipient opens it; if signed out, they sign up/log in first (the token survives the auth redirect).
+4. The app calls the `join_trip_by_invite(token)` RPC, which validates the invite (not revoked/expired) and inserts the `TRIP_MEMBER` row with the invite's role. Already-members are a no-op.
+5. Recipient lands on the trip timeline. Revoking the link stops future joins but never removes existing members.
+
 ### 6.2 Realtime edit
 1. Member A adds an `ACTIVITY` (insert).
 2. Supabase Realtime broadcasts the change on the trip's channel.
@@ -226,7 +255,7 @@ Access is enforced in Postgres, not just the UI:
 
 ### 6.3 Expense split & settlement
 1. Member logs an `EXPENSE` with `payer_id`, `amount`, `split_type`.
-2. Server creates `EXPENSE_SHARE` rows (equal → amount / n; custom → provided; subset → among selected).
+2. Server creates `EXPENSE_SHARE` rows (equal → amount / n; custom → provided, must sum to the amount; subset → among selected). Equal splits round to the cent, with remainder cents distributed one each to the earliest-joined participants — shares always sum exactly to the expense amount.
 3. **Balance** per user = Σ(paid) − Σ(their shares).
 4. **Settlement**: run a greedy debt-simplification over balances to produce the minimal "X pays Y $Z" list.
 
@@ -247,28 +276,29 @@ sequenceDiagram
 
 ## 7. Application Structure (proposed)
 
-```
+```text
 gogotravel/
 ├─ docs/                      # BRD, PRD, Architecture (this folder)
-├─ app/
-│  ├─ (auth)/                 # login, signup
-│  ├─ dashboard/              # user's trips
-│  ├─ trips/[tripId]/
-│  │  ├─ timeline/            # F4
-│  │  ├─ map/                 # F5
-│  │  ├─ budget/              # F6
-│  │  └─ members/             # F3
-│  ├─ share/[slug]/           # F8 public read-only view
-│  └─ api/ or actions/        # server actions
-├─ components/                # UI (shadcn-based)
-├─ lib/
-│  ├─ supabase/               # client + server helpers
-│  ├─ auth/
-│  └─ settlement.ts           # debt-simplification logic
-├─ supabase/
-│  ├─ migrations/             # SQL schema + RLS policies
-│  └─ seed.sql
-└─ types/                     # shared TypeScript types
+├─ frontend/                  # Next.js web application
+│  ├─ app/
+│  │  ├─ (auth)/              # login, signup
+│  │  ├─ dashboard/           # user's trips
+│  │  ├─ trips/[tripId]/
+│  │  │  ├─ timeline/         # F4
+│  │  │  ├─ map/              # F5
+│  │  │  ├─ budget/           # F6
+│  │  │  └─ members/          # F3
+│  │  ├─ share/[slug]/        # F8 public read-only view
+│  │  └─ actions/             # server actions
+│  ├─ components/             # UI (shadcn-based)
+│  ├─ lib/
+│  │  ├─ supabase/            # client + server helpers
+│  │  ├─ auth/
+│  │  └─ settlement.ts        # debt-simplification logic
+│  └─ types/                  # shared TypeScript types
+└─ supabase/                  # Backend / Database
+   ├─ migrations/             # SQL schema + RLS policies
+   └─ seed.sql
 ```
 
 ---
@@ -278,7 +308,7 @@ gogotravel/
 | Phase | Delivers | Features |
 |---|---|---|
 | **0. Setup** | Repo, Next.js, Supabase project, auth, deploy pipeline | F1 |
-| **1. Spine** | Trips, members, days, timeline w/ activities | F2, F3, F4 |
+| **1. Spine** | Trips, members, invite links, days, timeline w/ activities | F2, F3, F4 |
 | **2. Money** | Expenses, splitting, balances, settlement | F6 |
 | **3. Map** | Places, pins, activity↔place linking | F5 |
 | **4. Group loop** | Voting, comments, public share view, realtime polish | F7, F8, F9 |
@@ -293,7 +323,8 @@ gogotravel/
 - **Performance:** server-render trip views; paginate/limit large lists; index FKs (`trip_id`, `day_id`).
 - **Mobile-first:** Tailwind responsive; the share view is optimized for phones.
 - **Observability (light):** Vercel + Supabase dashboards are enough at validation scale.
-- **Data integrity:** foreign keys with cascade deletes (deleting a trip removes its days/activities/expenses).
+- **Metrics:** BRD success metrics are plain SQL over our own tables; a `last_seen_at` on membership covers return visits. No analytics tool in v1.
+- **Data integrity:** foreign keys with cascade deletes (deleting a trip removes its days/activities/expenses). Exception: removing a *member* does not cascade into money — expenses/shares reference `users` and survive so balances stay correct. When Phase 2 adds `expenses` with both `trip_id` and `activity_id`, enforce consistency (the activity must belong to the same trip) with a trigger or check.
 
 ---
 
@@ -312,11 +343,18 @@ gogotravel/
 
 | Decision | Choice | Why |
 |---|---|---|
+| Repository structure | Monorepo (frontend/ & supabase/) | Cleaner root directory, better separation of frontend vs DB config |
 | Backend approach | Supabase (BaaS) vs custom server | Solo-dev speed; auth+DB+realtime included |
 | Authorization | Postgres RLS | Security at the data layer, not just UI |
 | Rendering | Next.js SSR + server actions | Fast, SEO-friendly share pages, less API glue |
 | Maps | Mapbox (v1) | Best DX; MapLibre is the free fallback |
 | Currency | Single per trip (v1) | Avoids FX complexity during validation |
+| Invitations | Shareable links only (v1) | Matches group-chat behavior; avoids email-service dependency |
+| Expense participants | Signed-up members only (v1) | Simpler model/settlement; share view covers passive people |
+| Member removal & money | Access revoked, financial records preserved | Balances must stay correct; money history is immutable to membership |
+| RLS implementation | `SECURITY DEFINER` helpers in `private` schema + trigger guards + RPCs | Avoids policy recursion; RLS can't restrict columns; privileged flows stay narrow (§5.1) |
+| Signup profile creation | Trigger on `auth.users` | Clients can't insert profiles; no INSERT policy needed on `users` |
+| Metrics | SQL over own tables (v1) | Validation-scale; no analytics integration yet |
 
 ---
 

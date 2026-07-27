@@ -1,3 +1,4 @@
 # GoGoTravel
+Collaborative Group Trip Planner
 
-Just for fun <3
+See `docs/` for project documentation.

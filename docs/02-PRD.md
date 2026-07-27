@@ -5,9 +5,9 @@
 |---|---|
 | **Document** | Product Requirements Document / Feature Spec |
 | **Product** | GoGoTravel |
-| **Version** | 0.1 (Draft — Brainstorm stage) |
-| **Last updated** | 2026-07-23 |
-| **Status** | Draft for review |
+| **Version** | 0.2 |
+| **Last updated** | 2026-07-27 |
+| **Status** | Approved for build (v1) |
 | **Related** | 01-BRD.md · 03-Architecture.md |
 
 > **What this doc is:** the *what* at a product level — every feature explained, with user stories and acceptance criteria. This is the "docs explaining the features of the system" you asked for. It maps to the business requirements (BR1–BR8) in the BRD.
@@ -36,10 +36,15 @@ The unifying idea: an **Activity** on the timeline can link to a **Place** on th
 | Add/edit activities & places | ✅ | ✅ | ❌ |
 | Log expenses | ✅ | ✅ | ✅¹ |
 | Vote / comment | ✅ | ✅ | ✅ |
-| Invite / remove members | ✅ | ❌ | ❌ |
+| Generate / revoke invite links | ✅ | ❌ | ❌ |
+| Change roles / remove members | ✅ | ❌ | ❌ |
+| Set own attendance / leave trip | ✅² | ✅ | ✅ |
 | Delete trip | ✅ | ❌ | ❌ |
 
 > ¹ Viewers can log an expense they paid (so nobody is left out of the money picture), but cannot restructure the itinerary.
+> ² The organizer cannot *leave* their own trip (there must always be an owner); they can delete it instead. Ownership transfer is deferred.
+
+**Terminology note:** "Organizer" is the product-facing name for the system role `owner` (see Architecture §5). Every trip has exactly one owner: its creator.
 
 ---
 
@@ -67,7 +72,7 @@ Each feature lists a **user story**, **description**, and **acceptance criteria*
 
 **User story:** *As an organizer, I want to create a trip with basic details so the group has a shared home for it.*
 
-**Description:** Create a trip with name, destination, start/end dates, optional cover image and description. Edit or archive later. The trip is the top-level container for everything else.
+**Description:** Create a trip with name, destination, start/end dates, optional cover image and description. Edit or delete later (archiving is deferred post-v1). The trip is the top-level container for everything else.
 
 **Acceptance criteria:**
 - AC1. Organizer can create a trip with name, destination, and date range.
@@ -81,14 +86,15 @@ Each feature lists a **user story**, **description**, and **acceptance criteria*
 
 **User story:** *As an organizer, I want to invite friends and set their role so the right people can plan together.*
 
-**Description:** Invite by email or shareable invite link. Assign roles (editor/viewer). Members list shows who's going. Members can mark themselves "going / not going / maybe."
+**Description:** Invitation is by **shareable link only** in v1 (no email sending — the link is pasted into the group chat, which is where the group already talks). The organizer generates an invite link with a role baked in (join-as-editor or join-as-viewer) and can revoke it at any time; revoking does not remove members who already joined. Opening a valid link while signed in (or after signing up) adds the person to the trip with that role. Members list shows who's going. Members can mark themselves "going / not going / maybe."
 
 **Acceptance criteria:**
-- AC1. Organizer can invite a member by email or generate an invite link.
-- AC2. An invited person can join the trip (creating an account if needed).
-- AC3. Organizer can change a member's role or remove them.
-- AC4. Each member can set their attendance status (going/maybe/no).
-- AC5. The members list shows everyone with role and attendance.
+- AC1. Organizer can generate an invite link for a chosen role (editor or viewer).
+- AC2. A person opening a valid link can join the trip (creating an account first if needed) and lands on the trip timeline.
+- AC3. Organizer can revoke an invite link; a revoked or expired link shows a clear "invite no longer valid" message and adds no one.
+- AC4. Organizer can change a member's role or remove them. Removing a member revokes their access but preserves any expenses/shares they appear in (see F6).
+- AC5. Each member can set their attendance status (going/maybe/no); non-organizers can leave the trip themselves.
+- AC6. The members list shows everyone with role and attendance.
 
 ---
 
@@ -128,13 +134,21 @@ Each feature lists a **user story**, **description**, and **acceptance criteria*
 
 **Description:** Log an **Expense** (title, amount, who paid, optional linked activity). Choose how it splits — equally among all going members, among a selected subset, or by custom amounts. GoGoTravel computes each person's **balance** and a simplified **"who owes whom"** settlement. Single trip currency for v1.
 
+**Rules:**
+- Everyone in a split must be a signed-up trip member (no "ghost" participants in v1).
+- Equal splits are computed to the cent; any remainder cents are distributed deterministically (one extra cent each to the earliest-joined participants) so shares always sum exactly to the expense amount.
+- Money history is immutable to membership changes: removing a member from the trip keeps their expenses and shares so everyone else's balances stay correct.
+- Custom splits must sum to the expense amount; the form blocks saving otherwise.
+
 **Acceptance criteria:**
 - AC1. A member can add an expense with amount, payer, and title.
 - AC2. An expense can split equally, among a subset, or by custom amounts.
-- AC3. The budget view shows total trip cost and cost per person.
-- AC4. Each member sees their personal balance (owed / owing).
-- AC5. A settlement summary shows the minimal set of "X pays Y $Z" transactions.
-- AC6. An expense can optionally link to an activity (so timeline items show cost).
+- AC3. Shares always sum exactly to the expense amount (rounding rule above); custom splits that don't sum are rejected.
+- AC4. The budget view shows total trip cost and cost per person.
+- AC5. Each member sees their personal balance (owed / owing).
+- AC6. A settlement summary shows the minimal set of "X pays Y $Z" transactions.
+- AC7. An expense can optionally link to an activity (so timeline items show cost).
+- AC8. Balances remain correct after a member involved in expenses is removed from the trip.
 
 ---
 
@@ -214,11 +228,13 @@ Each feature lists a **user story**, **description**, and **acceptance criteria*
 
 ---
 
-## 7. Open Product Questions
+## 7. Resolved Product Questions
 
-- Should voting be simple (👍) or ranked/preference-based? *(Start simple.)*
-- Do we need per-activity cost, or is trip-level expense logging enough for v1? *(Support linking but don't require it.)*
-- Public share view: include budget by default? *(Default off; organizer opts in.)*
+- Voting is simple (👍 / interested) in v1 — not ranked/preference-based.
+- Expenses are trip-level; linking to an activity is supported but never required.
+- Public share view excludes budget by default; the organizer opts in (F8 AC3).
+- Invitations are link-only in v1; email invitations are deferred (see F3).
+- Expense splits include signed-up trip members only; ghost members are deferred (see F6).
 
 ---
 
