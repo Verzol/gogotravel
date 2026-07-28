@@ -358,7 +358,7 @@ flowchart LR
 | 1 | Every AC passes manually on mobile and desktop | §3 |
 | 2 | Permissions verified for all three roles; a viewer's blocked action fails server-side | §2 |
 | 3 | Empty, loading and error states exist | §6 |
-| 4 | Schema changes landed as a migration with RLS policies in the same file | Architecture §5.1, Guide §3.1 |
+| 4 | Schema changes landed as a migration with RLS policies in the same file | Architecture §5.2, Guide §3.1 |
 | 5 | TypeScript types regenerated after any schema change | Guide §2 |
 | 6 | The feature's use cases walked end to end, alternate paths included | BRD §6 |
 
