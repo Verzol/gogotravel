@@ -125,7 +125,7 @@ flowchart TD
 | # | Step | Command | Why |
 |---|---|---|---|
 | 1 | Scaffold | `supabase migration new <short_description>` | Creates `supabase/migrations/<timestamp>_<name>.sql` |
-| 2 | Write SQL | — | Table **and** its RLS policies in the same file (Arch §5.1) |
+| 2 | Write SQL | — | Table **and** its RLS policies in the same file (Arch §5.2) |
 | 3 | *(Optional)* test | `supabase db reset` | Local stack only |
 | 4 | Apply to cloud | `supabase db push` | Applies only unseen migrations, in order |
 | 5 | Regenerate types | `supabase gen types typescript --linked > ../frontend/types/database.ts` | Keeps queries compile-time-checked |
@@ -152,7 +152,7 @@ flowchart TD
 
 ## 3.1 Checklist: adding a table
 
-Copy this into every migration that creates a table — it's the short form of Architecture §5.1.
+Copy this into every migration that creates a table — it's the short form of Architecture §5.2.
 
 | # | Step | Snippet / reference |
 |---|---|---|
@@ -160,7 +160,7 @@ Copy this into every migration that creates a table — it's the short form of A
 | 2 | Indexes on those FKs | `create index on <t> (trip_id);` |
 | 3 | Enable RLS | `alter table <t> enable row level security;` |
 | 4 | SELECT policy | `using (private.is_trip_member(trip_id))` |
-| 5 | INSERT / UPDATE / DELETE policies, each with `with check` | `private.has_trip_role(trip_id, array['owner','editor'])` |
+| 5 | INSERT / UPDATE / DELETE policies, each with `with check` | `private.is_trip_member(trip_id)` — membership only; role rules go in the server action (Arch §5.0) |
 | 6 | Column-level or self-escalation rules: trigger guard | pattern of `trip_members_guard` |
 | 7 | Elevated flows: `SECURITY DEFINER` function in `private` | pattern of `join_trip_by_invite` |
 | 8 | Push, then regenerate types | §2 steps 4–5 |
@@ -191,7 +191,7 @@ Local Supabase Studio (a dashboard for your local DB) is at the URL printed by `
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | Query returns `[]` but rows exist in Studio | RLS is doing its job — you're not a member of that trip | Check `trip_members` for your user; test with the right account |
-| `infinite recursion detected in policy` | A policy queries its own table | Move the check into a `SECURITY DEFINER` helper in `private` (Arch §5.1) |
+| `infinite recursion detected in policy` | A policy queries its own table | Move the check into a `SECURITY DEFINER` helper in `private` (Arch §5.2) |
 | `permission denied for table ...` | RLS enabled but no matching policy | Add the missing policy in a new migration |
 | TypeScript errors after a schema change | Types not regenerated | §2 step 5 |
 | `db push` says nothing to apply, but the cloud looks stale | Not linked, or wrong project ref | `supabase link --project-ref <ref>`, then `supabase migration list` |

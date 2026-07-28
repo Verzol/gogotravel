@@ -9,7 +9,7 @@
 | **Version**      | 0.4                                           |
 | **Last updated** | 2026-07-27                                    |
 | **Status**       | Approved for build — Phase 1 in progress     |
-| **Related**      | 01-BRD.md (use cases) · 02-PRD.md (features) |
+| **Related**      | 01-BRD.md (use cases) · 02-PRD.md (features) · 05-Test-Plan.md (verification) |
 
 > **What this doc is:** the *how* — technology choices, data model, system components, and key flows. Optimized for a solo developer shipping a lean, validation-stage product.
 >
@@ -37,7 +37,7 @@
 | **Database**           | PostgreSQL (via Supabase)               | Relational fit for the data model; robust            |
 | **Auth**               | Supabase Auth                           | Email + Google login out of the box                  |
 | **Realtime**           | Supabase Realtime                       | Live updates via Postgres change subscriptions       |
-| **Authorization**      | Postgres Row-Level Security (RLS)       | Enforce "members-only" access at the DB layer        |
+| **Authorization**      | Server actions, with RLS underneath      | Product rules in the action; RLS enforces members-only as a backstop (§5.0) |
 | **Maps**               | Mapbox GL JS (or MapLibre + a geocoder) | Pins, geocoding; generous free tier                  |
 | **Hosting**            | Vercel                                  | Push-to-deploy; free tier fits validation            |
 | **File storage**       | Supabase Storage                        | Cover images, avatars                                |
@@ -213,15 +213,35 @@ This is what makes the app feel like one tool instead of four.
 
 ---
 
-## 5. Authorization Model (Row-Level Security)
+## 5. Authorization Model
 
-Access is enforced in Postgres, not just the UI:
+### 5.0 Where authorization lives: server-first, RLS as backstop
+
+**Decided 2026-07-27, replacing "authorization is enforced in Postgres, not the app layer".** That earlier sentence described an app where clients talk to Postgres directly. This is not that app, and pretending otherwise cost a day of debugging (§5.4).
+
+**Server actions are the only writer.** Nothing in `frontend/components/` or a page ever imports the Supabase client; every read goes through `lib/data/`, every write through `app/actions/`, and both run on the server. The browser never holds a connection that can write. A lint rule enforces this — see §5.3.
+
+That single fact decides where each rule belongs:
+
+| Layer | Owns | Why there |
+|---|---|---|
+| **Server action** (`app/actions/`) | The real business rules: who may change a role, who may delete, what a valid split is, what needs confirmation | Readable, testable, and able to explain a refusal in a sentence the person can act on |
+| **RLS** | Deny-by-default plus one blunt question: *is the caller a member of this trip?* | A backstop against a mistake in the server layer, and against a key leaking |
+| **Trigger** | Rules RLS structurally cannot express, i.e. column-level ones | `trip_members_guard`: attendance yes, role no |
+
+**Why not RLS-first.** Postgres-enforced authorization is genuinely stronger, and it is the right default when untrusted clients query the database directly. It buys much less when every query already passes through trusted server code — and it is not free: nuanced rules become policy expressions that cannot be unit-tested, cannot return a useful message, and fail closed and silently. §5.4 is what that costs when a policy is wrong in a way nobody can see.
+
+**What this does *not* mean.** RLS stays enabled on every table, and every new table still ships policies in the same migration. Deny-by-default is the point: if a server action is ever wrong, or the anon key leaks, the blast radius is "trips I'm a member of" rather than the whole database. Weakening or dropping RLS is not part of this decision.
+
+**The rule of thumb:** if you find yourself encoding *product* logic into a policy expression, it belongs in a server action. If you find yourself relying on a server action to keep one group's trip away from another, that belongs in RLS.
+
+> A consequence worth naming: `expense_shares` (Phase 2) is derived, never hand-edited. Under this stance it is computed and written by a server action, and its policies exist only to stop anyone else touching it.
+
+### 5.1 Row visibility rules
 
 - A row in `TRIP`, `DAY`, `ACTIVITY`, `PLACE`, `EXPENSE`, etc. is readable/writable only if the requesting user has a matching `TRIP_MEMBER` row for that trip.
-- **Role checks** in RLS policies gate writes: only `owner`/`editor` may modify itinerary; only `owner` may manage members, invites, or delete the trip. One deliberate exception per the PRD (§2): **viewers may insert expenses** they paid — Phase 2's expense policies must allow member-wide INSERT, not just owner/editor.
+- **Role checks** gate writes: only `owner`/`editor` may modify the itinerary; only `owner` may manage members, invites, or delete the trip. Per §5.0 these are enforced in the server action, with RLS holding the membership line beneath them. One deliberate exception per the PRD (§2): **viewers may insert expenses** they paid, so Phase 2 must not restrict expense writes to owner/editor.
 - **Public share** is the one exception to members-only reads: if `trip.is_public = true`, a read-only projection is exposed via `public_slug` **without** authentication. This is implemented in Phase 4 as a **separate sanitized projection** (`SECURITY DEFINER` view or RPC keyed on the slug) that excludes member PII and (optionally) budget detail. The base-table policies stay members-only — anon users never select raw rows.
-
-> Enforcing at the DB layer means a bug in the UI can't leak another group's trip.
 
 **How a request is authorized**
 
@@ -235,43 +255,52 @@ flowchart TD
     M -->|No| DENY2["Denied — invisible, not 403"]
     M -->|Yes| W{"Read or write?"}
     W -->|Read| OK2["Allowed"]
-    W -->|Write| RO{"private.has_trip_role(...)<br/>satisfied?"}
+    W -->|Write| RO{"private.is_trip_member(...)<br/>satisfied?"}
     RO -->|No| DENY3["Denied"]
     RO -->|Yes| C{"Column-level rule?<br/>(e.g. own role)"}
     C -->|"Blocked by trigger guard"| DENY4["Denied"]
     C -->|OK| OK3["Written"]
 ```
 
-**Policy matrix** — who may do what, per table (v1 target state):
+**Policy matrix.** What RLS itself allows, after `20260727190000` reduced it to membership scoping (§5.0). Every policy is `TO authenticated`, so anonymous requests reach no base table at all. Read this as the *floor*, not the product rule — the column that says who may really do a thing is the one after it.
 
-| Table | SELECT | INSERT | UPDATE | DELETE | Notes |
+| Table | SELECT | INSERT | UPDATE | DELETE | Product rule lives in |
 |---|---|---|---|---|---|
-| `users` | members who share a trip | *(trigger only)* | own row | none | `handle_new_user()` creates rows |
-| `trips` | member | any authed user | owner | owner | Public slug read goes through the projection |
-| `trip_members` | member | *(RPC only)* | owner; self for `attendance` | owner; self (non-owner) | `trip_members_guard` blocks self-role-escalation |
-| `trip_invites` | owner | owner | owner (revoke) | owner | Invitees never read it — they call the RPC |
-| `days` | member | owner (on trip create/edit) | owner | owner | Generated from the date range |
-| `activities` | member | owner, editor | owner, editor | owner, editor | Viewers read-only |
-| `places` | member | owner, editor | owner, editor | owner, editor | |
-| `expenses` | member | **any member incl. viewer** | payer or owner | payer or owner | Deliberate PRD §2 exception |
-| `expense_shares` | member | *(server action only)* | *(server action only)* | cascade with expense | Always derived, never hand-edited |
-| `votes` | member | member (self) | — | member (self) | Unique `(activity_id, user_id)` |
-| `comments` | member | member (self) | author | author or owner | |
+| `users` | self, or someone you share a trip with | *(trigger only)* | self | none | — |
+| `trips` | member | *(RPC only — `create_trip`)* | owner | owner | `actions/trips.ts` |
+| `trip_members` | member | *(RPC only)* | self or owner | self or owner | `actions/members.ts` — owner's own row is protected there, and only there |
+| `trip_invites` | owner | owner | owner | owner | Not blunted: the row holds the token, and the token *is* the capability |
+| `days` | member | member | member | member | `actions/trips.ts` (owner-only edits) |
+| `activities` | member | member | member | member | `actions/activities.ts` (owner/editor) |
+
+Phase 2–4 tables follow the same shape — membership in the policy, the rule in the action:
+
+| Table | RLS floor | Product rule |
+|---|---|---|
+| `places` | member | owner/editor, in the action |
+| `expenses` | member | **any member including viewers** may log one (PRD §2); payer-or-owner may edit |
+| `expense_shares` | member | Always derived — computed and written by the action, never hand-edited |
+| `votes` | member | One per `(activity_id, user_id)`, enforced by a unique index |
+| `comments` | member | Author, or the organizer, may delete |
+
+> The `trip_members_guard` trigger is the third layer and does not appear above: RLS lets a member update their own row, and the trigger is what stops them changing `role` while they are in there.
 
 **Helper functions** (all `SECURITY DEFINER`, all in the `private` schema so PostgREST won't expose them):
 
 | Function | Answers | Used by |
 |---|---|---|
-| `private.is_trip_member(trip_id)` | Am I in this trip at all? | Every SELECT policy |
-| `private.has_trip_role(trip_id, roles[])` | Do I hold one of these roles? | Write policies |
-| `private.is_trip_owner(trip_id)` | Am I the organizer? | Settings, members, invites |
+| `private.is_trip_member(trip_id)` | Am I in this trip at all? | Nearly every policy |
+| `private.is_trip_owner(trip_id)` | Am I the organizer? | `trip_members` writes, `trip_invites` |
 | `private.day_trip_id(day_id)` | Which trip does this day belong to? | `activities` policies |
+| `private.shares_trip_with(user_id)` | Do we plan a trip together? | `users` SELECT |
 
-### 5.1 Implementation pattern (established in Phase 1)
+`private.has_trip_role(trip_id, roles[])` was dropped in `20260727190000`. It existed to put role matrices in policies, which §5.0 decided against; leaving it would invite that back.
+
+### 5.2 Implementation pattern (established in Phase 1)
 
 These conventions exist because of real Postgres/Supabase pitfalls — follow them for every new table:
 
-- **RLS helpers are `SECURITY DEFINER` functions in a `private` schema** (`private.is_trip_member`, `private.has_trip_role`, `private.is_trip_owner`, `private.day_trip_id`). A policy that subqueries its own table (e.g. `trip_members` policy reading `trip_members`) causes Postgres's *"infinite recursion detected in policy"* error; definer functions bypass RLS and break the cycle. They live in `private` so PostgREST doesn't expose them as RPC endpoints.
+- **RLS helpers are `SECURITY DEFINER` functions in a `private` schema** (`private.is_trip_member`, `private.is_trip_owner`, `private.day_trip_id`, `private.shares_trip_with`). A policy that subqueries its own table (e.g. `trip_members` policy reading `trip_members`) causes Postgres's *"infinite recursion detected in policy"* error; definer functions bypass RLS and break the cycle. They live in `private` so PostgREST doesn't expose them as RPC endpoints.
 - **RLS can't restrict columns**, so row-level UPDATE grants get trigger guards where needed: the `trip_members_guard` trigger lets members update their own `attendance` while blocking them from escalating their own `role`.
 - **Profile rows are created by trigger, not by clients**: `handle_new_user()` on `auth.users` inserts the `users` row at signup. There is deliberately no INSERT policy on `users`.
 - **Privileged flows are `SECURITY DEFINER` RPCs**, not permissive policies: `join_trip_by_invite(token)` validates the invite and inserts the membership, so `trip_invites` stays owner-only readable.
@@ -288,6 +317,59 @@ These conventions exist because of real Postgres/Supabase pitfalls — follow th
 | A flow needs rights the user lacks | `SECURITY DEFINER` RPC, narrowly scoped | `join_trip_by_invite(token)` |
 | Writes could target another trip | Explicit `WITH CHECK` on every write policy | all tables |
 | Removing a member breaks balances | Money references `users`, not `trip_members` | `expenses`, `expense_shares` |
+| A policy refuses a row that satisfies it | Narrow `SECURITY DEFINER` RPC that hard-codes `auth.uid()` | `create_trip()` — see §5.4 |
+
+### 5.3 Keeping the boundary enforceable
+
+§5.0 only holds while Supabase stays behind the server layer. That is currently true by discipline — every file importing it is a server module — and discipline is not a guarantee, so it is a lint rule instead.
+
+`eslint.config.mjs` restricts `@supabase/*` and `@/lib/supabase` imports to four places:
+
+| Allowed | Role |
+|---|---|
+| `lib/supabase/**` | Constructs the clients |
+| `lib/data/**` | Reads |
+| `lib/auth/**` | Session and role lookups |
+| `app/actions/**` | Writes |
+| `proxy.ts` | Session refresh on every request |
+
+A component or page that reaches for the Supabase client now fails lint with an explanation. Two things depend on this: the trust model in §5.0 (the browser cannot write), and the cost of ever leaving Supabase — the blast radius of that migration is those four directories, not the app.
+
+### 5.4 Closed: the `trips` INSERT policy refused rows that satisfied it
+
+**Status: resolved by rewrite; the cause is a strong inference, not a proof.** Kept because the reasoning is worth having the next time a policy refuses something it shouldn't.
+
+The first time anything wrote to Postgres, creating a trip failed with:
+
+```
+new row violates row-level security policy for table "trips"   (42501)
+```
+
+The policy is `FOR INSERT WITH CHECK ((SELECT auth.uid()) = owner_id)`, and `create_trip()` assigns `owner_id` from `auth.uid()` in the same function call. Instrumenting the function to report what Postgres saw at the moment of refusal ruled out every ordinary explanation:
+
+| Suspected | Observed |
+|---|---|
+| Caller not authenticated | `current_user = authenticated`, `session_user = authenticator` |
+| `auth.uid()` returning NULL | returned the caller's id; the function's own NULL check never fired |
+| JWT identity mismatch | `jwt_sub` equalled `auth.uid()` exactly |
+| Policy missing on the remote database | all four `trips` policies present, INSERT one included, applying to `public` |
+| Missing profile row (FK violation) | that would raise 23503, not 42501 |
+
+So the caller satisfied the condition as written, and the write was still refused. Everything that reads through `private.is_trip_member()` works — the timeline, roster and settings pages all load — so the `private` schema, its helpers and the SELECT policies are sound. The defect is specific to this write path.
+
+**What was done:** `create_trip()` became `SECURITY DEFINER` (migration `20260727180000`). It is safe for the reason in §11 — it assigns `owner_id` from `auth.uid()` and never from a parameter, so it cannot be used to create a trip owned by anyone else. Its `auth.uid() IS NULL` check is now load-bearing rather than defensive.
+
+**How it was resolved.** Every policy used `(SELECT auth.uid())` — the subselect form Supabase recommends so the value is cached as an InitPlan rather than re-evaluated per row. `20260727190000` rewrote them all with the plain `auth.uid()` call, and deleting a trip, which goes through `USING (owner_id = auth.uid())`, then worked.
+
+**Why that is inference and not proof.** Deletion was never attempted under the old subselect policy, so we have one working data point rather than a before-and-after. That migration also changed the policies from `TO public` to `TO authenticated`, so two things moved at once — though a `TO public` policy applying to `authenticated` is not a plausible cause of a refusal. Proving it would take a scratch table with both forms of the same policy; not worth doing on a hunch that no longer blocks anything.
+
+**What the diagnostics did settle**, read back from the live database before the aid was removed in `20260727200000`:
+
+- `own_profile_rows: 1` — the account had its profile row, so the foreign-key theory that prompted the `20260727160000` backfill was wrong. That migration is still correct for accounts predating the trigger; it just was not this.
+- `db_user: authenticated`, `uid` matching the JWT `sub` — the caller's identity was never in question.
+- The rewritten policies are stored exactly as written, `TO authenticated`, permissive.
+
+**If a 42501 appears again:** re-add `rls_diagnostics()` from `20260727180000`, and suspect the policy expression before suspecting the caller.
 
 ---
 
@@ -512,30 +594,33 @@ flowchart LR
 | ----------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Repository structure    | Monorepo (frontend/ & supabase/)                                           | Cleaner root directory, better separation of frontend vs DB config                        |
 | Backend approach        | Supabase (BaaS) vs custom server                                           | Solo-dev speed; auth+DB+realtime included                                                 |
-| Authorization           | Postgres RLS                                                               | Security at the data layer, not just UI                                                   |
+| Backend, revisited 2026-07-27 | Keep Supabase                                                        | Nothing on the roadmap (§10) needs a custom backend: AI drafting, routing, FX and email parsing are all outbound calls or webhooks, and mobile is a Supabase *strength*. Rewriting auth alone — confirmation, reset, refresh, OAuth — is weeks of re-solving a solved problem mid-validation. What would change the answer: a public partner API needing keys and rate limits, heavy transactional business logic, or data that stops being relational |
+| Authorization stance    | Server-first, RLS as backstop (§5.0)                                      | Every query already passes through trusted server code, so Postgres-enforced *product* rules buy little and cost much: they can't be unit-tested, can't explain a refusal, and fail closed and silently (§5.4 is the bill). RLS stays on every table for deny-by-default |
+| Boundary enforcement    | `no-restricted-imports` on `@supabase/*`                                  | The server-first model is only true while the client cannot reach the database; a lint rule is cheaper than remembering (§5.3) |
 | Rendering               | Next.js SSR + server actions                                               | Fast, SEO-friendly share pages, less API glue                                             |
 | Maps                    | Mapbox (v1)                                                                | Best DX; MapLibre is the free fallback                                                    |
 | Currency                | Single per trip (v1)                                                       | Avoids FX complexity during validation                                                    |
 | Invitations             | Shareable links only (v1)                                                  | Matches group-chat behavior; avoids email-service dependency                              |
 | Expense participants    | Signed-up members only (v1)                                                | Simpler model/settlement; share view covers passive people                                |
 | Member removal & money  | Access revoked, financial records preserved                                | Balances must stay correct; money history is immutable to membership                      |
-| RLS implementation      | `SECURITY DEFINER` helpers in `private` schema + trigger guards + RPCs | Avoids policy recursion; RLS can't restrict columns; privileged flows stay narrow (§5.1) |
-| Signup profile creation | Trigger on`auth.users`                                                   | Clients can't insert profiles; no INSERT policy needed on`users`                        |
+| RLS implementation      | `SECURITY DEFINER` helpers in `private` schema + trigger guards + RPCs | Avoids policy recursion; RLS can't restrict columns; privileged flows stay narrow (§5.2) |
+| Signup profile creation | Trigger on`auth.users`, plus a one-off backfill                          | Clients can't insert profiles; no INSERT policy needed on`users`. The trigger only ever fires for *new* accounts, so `20260727160000` backfills any that predate it and makes the trigger `ON CONFLICT DO NOTHING` |
+| `create_trip` privilege | `SECURITY DEFINER` rather than invoker                                   | Its `trips` insert was refused with 42501 while satisfying the policy — see §5.4 below. Safe because the function assigns `owner_id` from `auth.uid()` itself |
 | Metrics                 | SQL over own tables (v1)                                                   | Validation-scale; no analytics integration yet                                            |
 
 ---
 
 ## 12. Use Case → Implementation Map
 
-Where each use case from **BRD §6** actually lives. Routes are under `frontend/app/`; mutations are server actions in `app/actions/`. "Guard" is the rule that must hold in Postgres — RLS policy, trigger, or `SECURITY DEFINER` RPC (§5.1).
+Where each use case from **BRD §6** actually lives. Routes are under `frontend/app/`; mutations are server actions in `app/actions/`. "Guard" is the rule that must hold in Postgres — RLS policy, trigger, or `SECURITY DEFINER` RPC (§5.2).
 
 | UC                         | Route / entry point         | Mutation                                | Tables touched                        | Guard                                                                      |
 | -------------------------- | --------------------------- | --------------------------------------- | ------------------------------------- | -------------------------------------------------------------------------- |
 | UC-01 Sign up              | `(auth)/signup`           | Supabase Auth                           | `auth.users` → `users`           | `handle_new_user()` trigger creates the profile                          |
 | UC-02 Log in/out           | `(auth)/login`            | Supabase Auth                           | —                                    | middleware redirects unauthenticated private routes                        |
 | UC-03 Dashboard            | `dashboard/`              | read                                    | `trips`, `trip_members`           | SELECT via`private.is_trip_member`                                       |
-| UC-04 Create trip          | `dashboard/` → form      | `createTrip`                          | `trips`, `trip_members`, `days` | insert trip + owner membership + one day per date, one transaction         |
-| UC-05 Edit trip            | `trips/[tripId]/settings` | `updateTrip`                          | `trips`, `days`                   | `private.is_trip_owner`; date change reconciles `days`                 |
+| UC-04 Create trip          | `dashboard/` → form      | `createTrip` → `create_trip` RPC    | `trips`, `trip_members`, `days` | insert trip + owner membership + one day per date, one transaction         |
+| UC-05 Edit trip            | `trips/[tripId]/settings` | `updateTrip` → `update_trip` RPC    | `trips`, `days`                   | `private.is_trip_owner`; date change reconciles `days`, and dropping a planned day needs confirmation (`trip_days_at_risk`) |
 | UC-06 Delete trip          | `trips/[tripId]/settings` | `deleteTrip`                          | `trips` (cascades)                  | owner-only; FK`ON DELETE CASCADE`                                        |
 | UC-07 Invite link          | `trips/[tripId]/members`  | `createInvite`                        | `trip_invites`                      | owner-only insert; table is owner-readable only                            |
 | UC-08 Join by link         | `join/[token]`            | RPC`join_trip_by_invite`              | `trip_invites`, `trip_members`    | `SECURITY DEFINER`; validates not revoked/expired; idempotent            |
@@ -545,7 +630,7 @@ Where each use case from **BRD §6** actually lives. Routes are under `frontend/
 | UC-12 Attendance           | `trips/[tripId]/members`  | `setAttendance`                       | `trip_members`                      | self-row update; guard allows`attendance`, blocks `role`               |
 | UC-13 Leave trip           | `trips/[tripId]/members`  | `leaveTrip`                           | `trip_members`                      | delete own row; rejected if`role = owner`                                |
 | UC-14 View timeline        | `trips/[tripId]/timeline` | read                                    | `days`, `activities`, `places`  | member SELECT via`private.day_trip_id`                                   |
-| UC-15 Add activity         | timeline                    | `createActivity`                      | `activities`                        | `private.has_trip_role('owner','editor')`                                |
+| UC-15 Add activity         | timeline                    | `createActivity`                      | `activities`                        | member in RLS; owner/editor in the action (§5.0)                          |
 | UC-16 Edit/delete activity | timeline                    | `updateActivity` / `deleteActivity` | `activities`                        | editor+; delete cascades votes/comments, nulls`expenses.activity_id`     |
 | UC-17 Activity status      | timeline                    | `setActivityStatus`                   | `activities`                        | editor+                                                                    |
 | UC-18 Reorder / move       | timeline (drag)             | `moveActivity`                        | `activities`                        | editor+; updates`day_id` + `sort_order`                                |
@@ -566,7 +651,7 @@ Where each use case from **BRD §6** actually lives. Routes are under `frontend/
 **Two rules this table encodes** — worth remembering when adding anything new:
 
 1. **Validation happens server-side.** Client forms may pre-validate for UX, but split sums, role checks, and ownership are decided in the server action or in Postgres.
-2. **Every new table gets RLS + policies in the same migration** as the table (§5.1). No exceptions.
+2. **Every new table gets RLS + policies in the same migration** as the table (§5.2). No exceptions.
 
 ---
 
@@ -579,25 +664,54 @@ Phase 1 delivers UC-03 to UC-18: trips, members and invites, days and the activi
 | Item | State |
 |---|---|
 | `supabase/migrations/20260727094000_phase1_spine.sql` | 6 tables (`users`, `trips`, `trip_members`, `trip_invites`, `days`, `activities`), indexes, `updated_at` triggers |
-| RLS | Enabled on all 6 tables with policies; helpers `is_trip_member`, `has_trip_role`, `is_trip_owner`, `day_trip_id` in `private` |
+| RLS | Enabled on all 6 tables, reduced to membership scoping in `20260727190000` (§5.0); helpers `is_trip_member`, `is_trip_owner`, `day_trip_id`, `shares_trip_with` in `private` |
 | Triggers | `handle_new_user()` on `auth.users`; `trip_members_guard` against self-role-escalation |
-| RPC | `public.join_trip_by_invite(token)`, `SECURITY DEFINER`, execute revoked from `anon` |
-| Frontend | Bare Next.js 16 + Tailwind + shadcn. No Supabase client, no auth, no trip routes yet |
+| RPCs | `join_trip_by_invite`, `create_trip`, `update_trip`, `trip_days_at_risk`, `move_activity`, `preview_invite`, and `rls_diagnostics` (development aid, §5.4). All revoked from `anon` and granted to `authenticated` |
+| Frontend | Auth, dashboard, trips, timeline, members and invites all wired to Postgres. No mock layer remains |
 | `frontend/types/database.ts` | Generated, untracked in git |
+
+**Three RPCs are `SECURITY DEFINER`.** `join_trip_by_invite` and `preview_invite`, because an invite holder is by definition not yet a member and so has no RLS read path to the trip. And `create_trip`, for the reason recorded in §11 — its insert was refused by a policy it satisfied. The rest are `SECURITY INVOKER`: they exist for atomicity, not privilege, and RLS still applies inside them.
+
+Each one hard-codes the identity it acts for (`auth.uid()`), never taking it from a parameter. That is the property that keeps a definer function from becoming a way to act as someone else, and it is the bar any future one has to clear.
 
 **Build order** — each step ends with something testable in the browser.
 
-| # | Step | Delivers | Depends on |
+| # | Step | Delivers | Depends on | State |
+|---|---|---|---|---|
+| 1 | Add `@supabase/supabase-js` and `@supabase/ssr`; create `lib/supabase/{client,server}.ts` and middleware for session refresh | Authenticated requests | — | Done |
+| 2 | `(auth)/login`, `(auth)/signup`, sign-out; redirect unauthenticated private routes back after login | UC-01, UC-02 | 1 | Done |
+| 3 | `dashboard/` list + `createTrip` action (trip, owner membership, days in one transaction) | UC-03, UC-04 | 2 | Done — `create_trip` RPC |
+| 4 | `trips/[tripId]/settings`: `updateTrip` with day reconciliation, `deleteTrip` | UC-05, UC-06 | 3 | Done — dropping a planned day asks first (F2 AC5) |
+| 5 | `trips/[tripId]/timeline`: read days and activities; `createActivity`, `updateActivity`, `deleteActivity`, `setActivityStatus` | UC-14 to UC-17 | 3 | Done |
+| 6 | Drag and drop with `moveActivity` (day_id + sort_order) | UC-18 | 5 | **Remaining** — RPC and action done, no drag client |
+| 7 | `trips/[tripId]/members`: roster, `createInvite`, `revokeInvite`, `updateMemberRole`, `removeMember`, `setAttendance`, `leaveTrip` | UC-07, UC-09 to UC-13 | 3 | Done |
+| 8 | `join/[token]` calling the `join_trip_by_invite` RPC, token preserved across the auth redirect | UC-08 | 2, 7 | Done |
+| 9 | Role pass: hide owner and editor controls for lower roles, and verify each blocked action also fails server-side | PRD §7 check 2 | 5, 7 | Not started |
+
+**Where each use case stands** — the checklist to verify against. Test cases per row are in `05-Test-Plan.md`.
+
+| UC | What it is | State | Verify with |
 |---|---|---|---|
-| 1 | Add `@supabase/supabase-js` and `@supabase/ssr`; create `lib/supabase/{client,server}.ts` and middleware for session refresh | Authenticated requests | — |
-| 2 | `(auth)/login`, `(auth)/signup`, sign-out; redirect unauthenticated private routes back after login | UC-01, UC-02 | 1 |
-| 3 | `dashboard/` list + `createTrip` action (trip, owner membership, days in one transaction) | UC-03, UC-04 | 2 |
-| 4 | `trips/[tripId]/settings`: `updateTrip` with day reconciliation, `deleteTrip` | UC-05, UC-06 | 3 |
-| 5 | `trips/[tripId]/timeline`: read days and activities; `createActivity`, `updateActivity`, `deleteActivity`, `setActivityStatus` | UC-14 to UC-17 | 3 |
-| 6 | Drag and drop with `moveActivity` (day_id + sort_order) | UC-18 | 5 |
-| 7 | `trips/[tripId]/members`: roster, `createInvite`, `revokeInvite`, `updateMemberRole`, `removeMember`, `setAttendance`, `leaveTrip` | UC-07, UC-09 to UC-13 | 3 |
-| 8 | `join/[token]` calling the `join_trip_by_invite` RPC, token preserved across the auth redirect | UC-08 | 2, 7 |
-| 9 | Role pass: hide owner and editor controls for lower roles, and verify each blocked action also fails server-side | PRD §7 check 2 | 5, 7 |
+| UC-01 | Sign up | **Done** — profile row created by trigger; cloud requires email confirmation | TC-A01 to TC-A05 |
+| UC-02 | Log in / out, redirect back | **Done** | TC-A06 to TC-A14 |
+| UC-03 | Dashboard list | **Done** — real counts for days and members | TC-B02, TC-B18 |
+| UC-04 | Create trip | **Done** — `create_trip` RPC, one day per date | TC-B01, TC-B03 to TC-B07 |
+| UC-05 | Edit trip + day reconciliation | **Done** — dropping a planned day asks first | TC-B08 to TC-B12 |
+| UC-06 | Delete trip | **Done** — typed confirmation checked against the stored name | TC-B13 to TC-B15 |
+| UC-14 | View timeline | **Done** — days and activities read from Postgres | TC-C01 to TC-C04 |
+| UC-15 | Add activity | **Done** — appended to the end of its day, status `idea` | TC-C05 to TC-C08 |
+| UC-16 | Edit / delete activity | **Done** — editing cannot change `day_id`; that is UC-18 | TC-C10, TC-C11 |
+| UC-17 | Activity status | **Done** | TC-C09 |
+| UC-18 | Reorder / move | Action and `move_activity` RPC done; **no drag client yet** | TC-C12, TC-C13 |
+| UC-07 | Create invite link | **Done** — token left to `gen_random_uuid()` | TC-D04, TC-D05 |
+| UC-08 | Join by link | **Done** — `preview_invite` to show it, `join_trip_by_invite` to accept | TC-D06 to TC-D09 |
+| UC-09 | Revoke invite | **Done** — sets `revoked_at`, keeps the row | TC-D10 |
+| UC-10 | Change role | **Done** — the organizer's own row is refused in the action, since RLS alone would allow it | TC-D11, TC-E06 |
+| UC-11 | Remove member | **Done** — same own-row guard | TC-D12 |
+| UC-12 | Attendance | **Done** — roster and "you" both from the session | TC-D01 to TC-D03, TC-D13 |
+| UC-13 | Leave trip | **Done** — organizer refused with an explanation | TC-D14, TC-D15 |
+
+> Phase 1 now has exactly two gaps: the drag-and-drop client for UC-18 (step 6) and the role pass (step 9). `lib/mock/fixtures.ts` is deleted — every read is against Postgres.
 
 **Phase 1 exit criteria**
 

@@ -1,0 +1,314 @@
+# Test Plan
+
+### GoGoTravel — Test Cases, End-to-End Scenarios & Verification Sheet
+
+|                        |                                                                        |
+| ---------------------- | ---------------------------------------------------------------------- |
+| **Document**     | Test Plan / Verification Sheet                                         |
+| **Product**      | GoGoTravel                                                             |
+| **Version**      | 0.1                                                                    |
+| **Last updated** | 2026-07-28                                                             |
+| **Status**       | Phase 1 in progress · 31 of 105 checks automated and passing            |
+| **Related**      | 02-PRD.md (§3 acceptance criteria, §7 definition of done) · 03-Architecture.md (§13 build plan) · 06-Test-Automation-Setup.md (Playwright + the Google Sheet) |
+
+> **What this doc is:** every check worth running against Phase 1, with a status column that doubles as the record of what is actually built. See the legend below before reading a status. **Ready** means "worth running", not "passing".
+>
+> **Where results now live:** this file is the *catalogue*. The **run record** is the Google Sheet generated from it, which `npm run test:e2e` writes to automatically (see 06-Test-Automation-Setup.md). Update the Status column here when a row's *code* changes; the sheet's Result column tracks each *run* and needs no hand-editing.
+
+---
+
+## 1. How to read this
+
+The two columns answer different questions. **Status** in this document says whether the code is wired. **Result** in the sheet says whether the last run passed. Do not conflate them: a Stub row with no Result is expected, and a Ready row is still not a passing row.
+
+| Status | Meaning |
+|---|---|
+| **Verified** | Actually executed and observed to pass. Rows marked *automated* are re-checked on every run and cannot silently rot. |
+| **Ready** | The code is wired to Postgres, so the test is worth running — **not** a claim that it passes. |
+| **Stub** | UI and validation exist, the feature behind them does not. Only drag-and-drop is left in this state. |
+| **Deferred** | Phase 2–4. No schema, no code. |
+
+The sheet's Result column uses a separate vocabulary, written by the Playwright reporter:
+
+| Result | Meaning |
+|---|---|
+| **Pass** / **Fail** | The spec ran and did (or did not) hold. |
+| **Blocked** | A `test.fixme()` placeholder — the feature is not built. Distinct from Skipped on purpose. |
+| **Skipped** | A condition in the spec skipped it: a missing fixture, id or credential. |
+| **Not Run** | No spec claims that ID at all. Only **E2E-3** should ever sit here. |
+
+> **2026-07-28 — the suite runs and writes its own results.** Specs exist for 105 rows, keyed to the IDs below, and a run updates the sheet with no manual step. 31 checks pass, 66 are Blocked behind unbuilt features, and 7 Skip for missing fixtures. Suites C and D are entirely unbuilt, so the passing rows sit in A, B, E and the regression list.
+>
+> Two things turned up on the way. `signOut()` runs at global scope, so a sign-out test running in parallel destroys every other session for that user (REG-11). And TC-B01's five-day count, which this document had flagged as never having been counted by anyone, is now counted on every run and holds.
+
+> **2026-07-27 — writes to Postgres work.** Creating a trip was blocked for a full session by two separate defects, both fixed (REG-07, REG-09). A trip has since been created, opened, and deleted with its days and members cascading correctly.
+>
+> RLS was reduced to membership scoping in `20260727190000` (03-Architecture.md §5.0). When testing permissions, know which layer you are testing; see the note at the top of §7.
+
+`lib/mock/fixtures.ts` has been deleted, so every read now hits Postgres and a page showing invented data is no longer a possible explanation for anything.
+
+Two rules for reporting:
+
+1. A **Stub** row failing is not a bug. It is the build order working as planned (03-Architecture.md §13).
+2. Anything that leaks *raw Postgres or Supabase error text* into the UI is a bug regardless of row status. Every user-facing failure must be a plain sentence (PRD §6).
+
+---
+
+## 2. Environment and preconditions
+
+| Item | Value |
+|---|---|
+| App | `cd frontend && npm run dev` → http://localhost:3000 |
+| Database | Supabase cloud project `gogotravel`. Check what is applied with `supabase migration list --linked` from `supabase/` rather than trusting a count written here |
+| Env | `frontend/.env.local` with `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` |
+| Browsers | Chrome desktop + one real phone or device emulation at 390 px |
+
+**Accounts needed.** The cloud project has email confirmation **on** (`mailer_autoconfirm: false`), so `signUp` returns no session and the account must be confirmed from the inbox before first login. Run `python scripts/seed-test-accounts.py`, which creates all three, generates a password for each, and writes them into `frontend/.env.local`.
+
+| Role | Address | Display name | State |
+|---|---|---|---|
+| **owner** | `…+gogo-owner@gmail.com` | Mai Nguyen | Confirmed — the initials "MN" are the fixture TC-A05 wants |
+| **editor** | `…+gogo-editor@gmail.com` | Linh Tran | Confirmed. Also carries TC-A12, see below |
+| **viewer** | `…+gogo-viewer@gmail.com` | Binh Pham | **Not yet created** — blocked on the email rate limit |
+
+Three things about these accounts are easy to get wrong:
+
+- Use Gmail `+tag` aliases rather than `@example.com`. `example.com` is a reserved domain that accepts no mail, so with confirmation on, such an account can never be activated. Every `+tag` lands in the one inbox.
+- Supabase rate-limits confirmation emails to roughly two per hour on the free tier. Seeding three accounts in one pass fails the third with `email rate limit exceeded`, which looks like a bug and is not. Wait and re-run; the script fills in only what is missing.
+- The sign-out test runs as the editor on purpose. `supabase.auth.signOut()` defaults to global scope and revokes every refresh token the user holds, so running it as the owner destroys the session of every owner test running in parallel. That surfaces as empty pages and missing menus rather than as an auth error. See REG-11.
+
+Fixture ids in `.env.local` (`E2E_TRIP_ID`, `E2E_DAY_ID`, `E2E_OWNER_USER_ID`, `E2E_VIEWER_MEMBER_ROW_ID`) let the §7 rows aim at real rows. Without them those specs Skip rather than fail.
+
+**Getting a JWT for the API-level tests in §7:**
+
+```bash
+curl -s -X POST "$SUPABASE_URL/auth/v1/token?grant_type=password" \
+  -H "apikey: $ANON_KEY" -H "Content-Type: application/json" \
+  -d '{"email":"you+gogo-owner@gmail.com","password":"..."}' | jq -r .access_token
+```
+
+Pass it as `-H "Authorization: Bearer $TOKEN"` alongside `-H "apikey: $ANON_KEY"`.
+
+---
+
+## 3. A — Accounts and session (F1)
+
+| ID | AC / UC | Precondition | Steps | Expected | Status |
+|---|---|---|---|---|---|
+| TC-A01 | AC1 · UC-01 | Signed out | Sign up with a new email, name, password ≥ 6 chars | Stays on the page with a "confirm your email" message; no session is created | Ready |
+| TC-A02 | AC1 | An account exists | Sign up again with the same email | "That email already has an account. Sign in instead." on the email field | Ready |
+| TC-A03 | AC1 | — | Sign up with a 3-character password | Field error "Use at least 6 characters."; no request reaches Supabase | **Verified** (automated, passing 2026-07-28) |
+| TC-A04 | AC1 | — | Sign up with `not-an-email` | Field error "Enter a valid email address." | **Verified** (automated, passing 2026-07-28) |
+| TC-A05 | AC4 · UC-01 | — | Sign up with display name "Mai Nguyen", confirm, log in | The header avatar shows initials "MN"; the name appears in the user menu | Ready |
+| TC-A06 | AC2 · UC-02 | Confirmed account | Log in with correct credentials | Lands on `/dashboard` | **Verified** (automated, passing 2026-07-28) |
+| TC-A07 | AC2 | Confirmed account | Log in with a wrong password | Exactly "That email and password don't match." — **must not** reveal which half was wrong | **Verified** (automated, passing 2026-07-28) |
+| TC-A08 | AC2 | Unconfirmed account | Log in | The message names the confirmation step, not the generic one | Ready |
+| TC-A09 | AC3 · UC-02 | Signed out | Open `/dashboard` | Redirected to `/login?next=/dashboard`; after login lands on `/dashboard`, not the default | **Verified** (automated, passing 2026-07-28) |
+| TC-A10 | AC3 | Signed out | Open `/trips/<id>/timeline?tab=x` | `next` preserves the **query string**, and login returns to the full URL | **Verified** (automated, passing 2026-07-28) |
+| TC-A11 | AC3 | Signed in | Open `/login` | Redirected to `/dashboard` — no reason to see it | **Verified** (automated, passing 2026-07-28) |
+| TC-A12 | AC3 | Signed in | User menu → Sign out | The menu opens without a console error, then back on `/login`; pressing Back does not restore a session | **Verified** (automated, passing 2026-07-28) |
+| TC-A13 | security | Signed out | Open `/login?next=https://example.com` and log in | Lands on `/dashboard`. An absolute URL must never be honoured (`safeRedirect`) | **Verified** (automated, passing 2026-07-28) |
+| TC-A14 | security | Signed out | Open `/login?next=//example.com` and log in | Same — protocol-relative URLs are rejected too | **Verified** (automated, passing 2026-07-28) |
+
+---
+
+## 4. B — Trips (F2)
+
+| ID | AC / UC | Precondition | Steps | Expected | Status |
+|---|---|---|---|---|---|
+| TC-B01 | AC1 · UC-04 | Signed in | Create "Lisbon" / Lisbon, Portugal / 14–18 Aug 2026 / EUR | Lands on the trip's timeline; **5 days**, in date order, one per date | **Verified** (automated, passing 2026-07-28) |
+| TC-B02 | AC2 · UC-03 | TC-B01 | Go to `/dashboard` | The trip card shows the date range, destination, `1 member`, `5 days`, and the Organizer badge | Ready |
+| TC-B03 | AC6 · UC-04 | — | Set end date earlier than start | The submit button is disabled and the field explains why; posting anyway is refused server-side | **Verified** (automated, passing 2026-07-28) |
+| TC-B04 | AC1 | — | Create a trip spanning 2 years | "A trip can't be longer than a year." No rows written | Ready |
+| TC-B05 | AC1 | — | Submit with an empty name | Field error; nothing created | **Verified** (automated, passing 2026-07-28) |
+| TC-B06 | AC1 | — | Create with currency JPY | The trip stores JPY; Settings shows JPY selected on reload | Ready |
+| TC-B07 | AC1 | — | Create with a description, reopen Settings | The description round-trips into the textarea | Ready |
+| TC-B08 | AC3 · UC-05 | Owner | Settings → rename and change destination → Save | Toast; the trip header and the dashboard card both show the new values | Ready |
+| TC-B09 | AC5 · UC-05 | Trip 14–18 Aug | Settings → change end date to 20 Aug | Two new empty days appear at the end; the existing five keep their content | Ready |
+| TC-B10 | AC5 | Trip with a trailing **empty** day | Shorten the range by one day | Saves immediately, no confirmation asked — an empty day is not worth a dialog | Ready |
+| TC-B11 | AC5 | A day in range holds an activity (insert by SQL — activity actions are still Stub) | Shorten the range so that day falls outside | Save is **refused**; a red panel names the day and activity counts; nothing is deleted yet | Ready |
+| TC-B12 | AC5 | Continue TC-B11 | Press "Save anyway" | The day and its activities are deleted; the trip saves | Ready |
+| TC-B13 | AC3 · UC-06 | Owner | Settings → Delete → type a wrong name | Refused: "That name doesn't match, so nothing was deleted." | Ready |
+| TC-B14 | AC3 | Owner | Type the exact name → Delete | Toast, redirected to `/dashboard`, the trip is gone | **Verified** |
+| TC-B15 | AC3 | After TC-B14 | Query the database | The trip's `days`, `activities` and `trip_members` rows are all gone (FK cascade) | **Verified** — days and members both read 0 afterwards |
+| TC-B16 | §2 roles | Editor or viewer | Open `/trips/<id>/settings` directly | **404**, not a 403 — the page must not confirm it exists | Ready |
+| TC-B17 | security | Signed in as a non-member | Open `/trips/<someone-elses-id>/timeline` | 404. Denial and non-existence look identical | **Verified** (automated, passing 2026-07-28) |
+| TC-B18 | AC4 | — | Dashboard card | Days and members are computed and correct; **total budget is Phase 2** and absent by design | Ready |
+| TC-B19 | robustness | — | Open `/trips/not-a-uuid/timeline` | 404, no unhandled error page | **Verified** (automated, passing 2026-07-28) |
+
+---
+
+## 5. C — Timeline (F4)
+
+| ID | AC / UC | Precondition | Steps | Expected | Status |
+|---|---|---|---|---|---|
+| TC-C01 | AC1 · UC-14 | TC-B01 | Open the timeline | One rail per day, ascending by date, each labelled with weekday and date | Ready |
+| TC-C02 | AC1 | Trip with null dates (SQL only — the form requires dates) | Open the timeline | Empty state; the organizer sees a "Set the dates" link, others see the passive copy | Ready |
+| TC-C03 | AC1 | Activities inserted by SQL | Open the timeline | Timed activities come first in clock order, then untimed ones by `sort_order` | Ready |
+| TC-C04 | AC6 · UC-14 | Viewer on the trip | Open the timeline | The read-only banner shows; no "Add" buttons or activity menus render | Ready |
+| TC-C05 | AC2 · UC-15 | Editor | Add an activity with a title only | Persists, appears under the day with status `idea` | Ready |
+| TC-C06 | AC2 | Editor | Add with time, category and notes | All fields persist and render | Ready |
+| TC-C07 | AC2 | Editor | Submit with an empty title | Field error, nothing created | Ready (validation only) |
+| TC-C08 | AC2 | Editor | Enter `25:99` as the time | Field error "Use HH:MM." | Ready (validation only) |
+| TC-C09 | AC3 · UC-17 | An activity exists | Menu → Confirmed | The badge changes and survives a reload | Ready |
+| TC-C10 | UC-16 | An activity exists | Menu → Edit, change the title | Persists | Ready |
+| TC-C11 | UC-16 | An activity exists | Menu → Delete | Removed for everyone | Ready |
+| TC-C12 | AC4 · UC-18 | Two activities in a day | Drag to reorder | Order persists for every member | **Stub** — the RPC and the `moveActivity` action are done; there is no drag client yet |
+| TC-C13 | AC4 | Two days with activities | Drag an activity to another day | Moves and renumbers | **Stub** — same missing drag client as TC-C12 |
+| TC-C14 | AC5, AC7 | — | Place and expense links | — | Deferred (Phase 2/3) |
+
+---
+
+## 6. D — Members and invitations (F3)
+
+| ID | AC / UC | Precondition | Steps | Expected | Status |
+|---|---|---|---|---|---|
+| TC-D01 | AC6 · UC-12 | Trip with 2+ members (insert by SQL) | Open Members | Every member is listed with name, role badge and attendance | Ready |
+| TC-D02 | AC6 | Signed in as a member | Open Members | Your own row is marked "you" and the attendance control appears | Ready |
+| TC-D03 | AC7 | Organizer | Open Members | The row-actions menu must **not** appear on your own row, and posting the form against it is refused server-side | Ready |
+| TC-D04 | AC1 · UC-07 | Organizer | Generate an invite link for "editor" | A row appears with a copyable link carrying a fresh token | Ready |
+| TC-D05 | AC1 | Organizer | Generate with a 7-day expiry | The link shows its expiry and stops working after it | Ready |
+| TC-D06 | AC2 · UC-08 | Valid link, signed out | Open the link | Bounced to login carrying the token, and after signing in the join completes | Ready |
+| TC-D07 | AC3 | Revoked link | Open it | "This invite was revoked", nobody is added | Ready |
+| TC-D08 | AC3 | Expired link | Open it | Says expired, nobody is added | Ready |
+| TC-D09 | AC3 | Existing member | Reopen a valid link | No-op; offers to open the trip. No duplicate membership row | Ready |
+| TC-D10 | AC1 · UC-09 | Organizer | Revoke a link | The row shows "revoked"; the row is kept, not deleted | Ready |
+| TC-D11 | AC4 · UC-10 | Organizer | Change a member editor → viewer | The badge updates; that member loses edit controls on reload | Ready |
+| TC-D12 | AC4 · UC-11 | Organizer | Remove a member | Gone from the roster and loses access | Ready |
+| TC-D13 | AC5 · UC-12 | Any member | Set attendance to "maybe" | Persists and is visible to others | Ready |
+| TC-D14 | AC5 · UC-13 | Editor or viewer | Leave the trip | Redirected to the dashboard; the trip is gone from the list | Ready |
+| TC-D15 | AC5 note 2 | Organizer | Attempt to leave | Refused: "A trip always needs an organizer. Delete the trip in Settings instead." | Ready (the refusal path is real) |
+| TC-D16 | AC1 | Organizer | Invite panel visibility | Editors and viewers never see the invite panel | Ready |
+
+---
+
+## 7. E — Roles and server-side enforcement (PRD §7 check 2)
+
+The point of this section: **the UI hiding a control proves nothing.** Each row must be attempted with the control bypassed, either by a direct API call or by a form posted from a session that shouldn't be allowed.
+
+Since `20260727190000`, know which layer you are testing (03-Architecture.md §5.0). RLS answers *"is this person a member of this trip?"* and nothing finer. Role rules (viewer versus editor versus organizer) are enforced in the server action, so the way to test them is to **post the action**, not to call PostgREST. A direct API call that succeeds where the UI would refuse is usually TC-E17, not a vulnerability.
+
+That split decides where each row can be automated. Anything answerable by PostgREST lives in `frontend/tests/api/permissions.spec.ts` and needs no browser. TC-E08, TC-E09 and TC-E10 do not belong there, because they test the action rather than the database, so they need a signed-in session posting the form with the UI bypassed. They are declared as placeholders so the sheet shows them Blocked; a row with no spec would sit on "Not Run", which reads as nobody having tried.
+
+PostgREST also resolves an RPC by argument name before it checks permissions. Get a name wrong and the answer is `PGRST202` ("function not found") rather than `42501`, so a test asserting only that the call failed would pass while proving the function is unreachable rather than protected. `RPC_ARGS` in that spec mirrors the signatures in `supabase/migrations`, and the assertions fail loudly on `PGRST202`.
+
+| ID | Rule | How to attempt it | Expected | Status |
+|---|---|---|---|---|
+| TC-E01 | Anon cannot call the RPCs | `POST /rest/v1/rpc/create_trip` with only the anon key | `42501 permission denied for function create_trip` | **Verified** (automated, passing 2026-07-28) |
+| TC-E02 | Same for the rest | Repeat for `update_trip`, `trip_days_at_risk`, `move_activity`, `preview_invite`, `join_trip_by_invite` | `42501` on every one | **Verified** (automated, passing 2026-07-28) |
+| TC-E03 | Anon cannot read trips | `GET /rest/v1/trips` with the anon key | Empty array — never a row, never an error that confirms one exists | **Verified** (automated, passing 2026-07-28) |
+| TC-E04 | Non-members cannot read | As user B, `GET /rest/v1/trips?id=eq.<A's trip>` | Empty array | Ready |
+| TC-E05 | Non-members cannot read days | As user B, `GET /rest/v1/days?trip_id=eq.<A's trip>` | Empty array | Ready |
+| TC-E06 | No self-escalation | As a viewer, `PATCH /rest/v1/trip_members?id=eq.<own row>` with `{"role":"owner"}` | Rejected by the `trip_members_guard` trigger: "Only the trip owner can change member roles" (F3 AC7) | Ready |
+| TC-E07 | Attendance is still allowed | Same row, `{"attendance":"maybe"}` | Succeeds — the guard blocks `role`, not the whole row | Ready |
+| TC-E08 | Viewers cannot write activities | As a viewer, post the add-activity form | Refused: "You don't have permission to do that on this trip." | Ready (guard) — spec is a placeholder; needs a posted action, not a PostgREST call |
+| TC-E09 | Editors cannot edit the trip | As an editor, post the settings form | Same refusal | Ready (guard) — spec is a placeholder; needs a posted action, not a PostgREST call |
+| TC-E10 | Editors cannot delete the trip | As an editor, post the delete form | Same refusal | Ready (guard) — spec is a placeholder; needs a posted action, not a PostgREST call |
+| TC-E11 | Owner-only invites | As an editor, `GET /rest/v1/trip_invites` | Empty array | **Verified** (automated, passing 2026-07-28) |
+| TC-E12 | Cross-trip move blocked | Call `move_activity` with a `p_to_day_id` from another trip | "An activity cannot move to a different trip" | Ready — spec is a placeholder; needs two trips with days |
+| TC-E13 | Range cap at the DB | Call `create_trip` directly with a 3-year range | "A trip cannot be longer than a year" — the Zod check is not the only gate | **Verified** (automated, passing 2026-07-28) |
+| TC-E14 | Non-owner cannot reconcile days | As an editor, call `update_trip` directly | "Trip not found, or you are not its organizer" — and **no days are deleted** | Ready |
+| TC-E15 | Profiles are not writable by others | As user B, `PATCH /rest/v1/users?id=eq.<A>` | No rows affected | **Verified** (automated, passing 2026-07-28) |
+| TC-E16 | Profiles are not *readable* by strangers | As user B who shares no trip with A, `GET /rest/v1/users?id=eq.<A>` | Empty. Before `20260727190000` every authenticated user could read every profile, emails included | **Verified** (automated, passing 2026-07-28) |
+| TC-E17 | **Accepted by design, not a finding.** A viewer who bypasses the server action and writes to `activities` directly *succeeds* — RLS only asks whether they are a member | As a viewer, `POST /rest/v1/activities` with a valid `day_id` | The row is written. This is the cost of §5.0: role rules live in the action, and the action is the thing to test (TC-E08). Report it only if the *action* lets a viewer through | Ready |
+
+---
+
+## 8. F — States, responsive and accessibility
+
+| ID | Check | Expected | Status |
+|---|---|---|---|
+| TC-F01 | Dashboard with no trips | Empty state with a "Create a trip" call to action | **Verified** (automated, passing 2026-07-28) |
+| TC-F02 | Loading | `dashboard/loading.tsx` and the timeline skeleton show during navigation, no layout jump | Ready |
+| TC-F03 | Error boundary | Force a failure; `error.tsx` shows a readable message and a retry, never a stack trace | Ready |
+| TC-F04 | Unknown trip | `not-found.tsx` with a route back to the dashboard | **Verified** (automated, passing 2026-07-28) |
+| TC-F05 | Mobile ≤ 640 px | The four trip views appear as a fixed bottom bar clear of the iOS home indicator | Ready |
+| TC-F06 | Desktop | The same four as inline tabs under the trip header; Map and Budget marked "Soon" | Ready |
+| TC-F07 | Dark mode | Every screen is legible; no fixed light-only colours | Ready |
+| TC-F08 | Keyboard | Every control is reachable by Tab with a visible focus ring; dialogs trap focus and close on Escape | **Verified** (automated, passing 2026-07-28) |
+| TC-F09 | Screen reader | Button-styled links announce as **links**, not buttons; icon-only buttons have labels | Ready |
+| TC-F10 | Console | No React or Base UI warnings on any Phase 1 screen | **Verified** (automated, passing 2026-07-28) |
+
+---
+
+## 9. G — End-to-end scenarios
+
+**E2E-1 — Organizer, solo (runnable today).**
+Sign up → confirm the email → log in → create a trip → land on the timeline and count the days → open the dashboard and check the card counts → Settings, rename, extend the dates by two days → shorten them back → delete the trip with the typed confirmation → the dashboard is empty again.
+*Covers:* UC-01 to UC-06, UC-14. **Status: partly automated.** Sign-in, trip creation and the five-day count are now asserted on every run (TC-A06, TC-B01). Editing dates, the day-reconciliation confirmation and deletion are still unwalked. The scenario is left as a placeholder rather than duplicating suites A and B, and should be assembled from them once TC-B08 to TC-B14 exist.
+
+**E2E-2 — Organizer invites a group.**
+Organizer generates an editor link and a viewer link → pastes both into a chat → the editor opens theirs while signed out, signs up, and lands inside the trip → the viewer does the same → the roster shows three people → the editor adds activities, the viewer cannot → the organizer demotes the editor → the organizer revokes the remaining link and confirms it no longer works.
+*Covers:* UC-07 to UC-13. **Status: Blocked.** Steps 7 and 8 in the build plan.
+
+**E2E-3 — A real group plans a real trip (the Phase 1 exit criterion).**
+Four people, a real destination, a week of planning without the developer intervening: days filled with activities, statuses moving from idea to confirmed, activities dragged between days, someone joining late, someone leaving.
+*Covers:* the whole of Phase 1. **Status: Blocked.** Needs steps 5 to 9.
+
+**E2E-4 — Permission walk.**
+The same trip opened by all three roles in three browsers, walking every control on every screen, then repeating each blocked action through the API with the UI bypassed (§7).
+*Covers:* PRD §7 check 2. **Status: Partly ready.** The trip half works now; activities and members do not.
+
+---
+
+## 10. H — Regression checklist
+
+Things already found and fixed. They must stay fixed.
+
+| ID | What broke | How to catch it returning | Status |
+|---|---|---|---|
+| REG-01 | Base UI logged "expected a native `<button>` because the `nativeButton` prop is true" — `<Button render={<Link/>}>` renders an `<a>` | Open `/`, `/dashboard`, `/dashboard/new`, a trip timeline, and the user menu with the console open. It must stay clean | Fixed, now guarded by an automated check (passing 2026-07-28) |
+| REG-02 | The same fix must not turn links into buttons | Inspect any button-styled link: it is an `<a href>` with **no `role="button"` and no `type="button"`**. Right-click → "Open in new tab" works | Fixed, now guarded by an automated check (passing 2026-07-28) |
+| REG-03 | The reverse warning: a menu item rendering a real `<button>` while `nativeButton` defaults to false | Open the user menu — console clean, and Sign out still submits its form | Fixed, now guarded by an automated check (passing 2026-07-28) |
+| REG-04 | The delete confirmation compared the typed name against a hidden form field | Post the delete form with a tampered `expectedName`; the stored name is what counts | Fixed |
+| REG-05 | `trips.description` existed on the form but not in the schema | Save a description and reload Settings | Fixed |
+| REG-06 | Raw Postgres text reaching the UI | Force any action to fail; the message must be a plain sentence | Ready |
+| REG-07 | Every dropdown menu crashed — `DropdownMenuLabel` renders Base UI's `Menu.GroupLabel`, which throws "MenuGroupContext is missing" outside a `Menu.Group`. It took down the account menu (so **sign out was unreachable**), the activity menu and the member actions menu | Open each of the three menus with the console open; they must render and stay clean | Fixed, now guarded by an automated check (passing 2026-07-28) |
+| REG-08 | Server logs printed `[action:createTrip] {}` — logging an Error-shaped value directly prints nothing useful, because `message` and `stack` are non-enumerable | Force an action to fail; the log line must carry `message`, and `code` when Postgres supplied one | Fixed |
+| REG-09 | Creating a trip failed with `42501 new row violates row-level security policy for table "trips"`, while the caller satisfied the policy on every measurable count | Create a trip, then edit and delete it. A 42501 from any of the three means the policy rewrite in `20260727190000` regressed — read 03-Architecture.md §5.4 before treating it as new | Fixed by rewrite |
+| REG-10 | Accounts created before the `handle_new_user()` trigger existed had no `public.users` row, so `trips.owner_id` could not satisfy its foreign key | Sign in with the oldest account and create a trip. A `23503` means the backfill missed someone | Fixed — though it turned out not to be the cause of REG-09 |
+| REG-11 | `supabase.auth.signOut()` defaults to global scope, so it revokes every refresh token the user holds rather than only the calling browser's. TC-A12 running as the owner killed every other owner session mid-run, and those specs failed as empty pages and missing menus rather than as an auth error | Keep TC-A12 on the editor account. If owner-session specs start failing in clusters while passing alone, suspect this before the selectors. This is a product decision rather than a defect: signing out on a phone also signs out a laptop. `scope: 'local'` in `app/actions/auth.ts` changes it | Contained in the suite; the product behaviour is unchanged and deliberate |
+
+---
+
+## 11. I — Not testable yet
+
+| Area | Feature | Blocked by |
+|---|---|---|
+| Budget | F6 — expenses, splitting, balances, settlement (UC-22 to UC-26) | Phase 2 schema |
+| Map | F5 — places, pins, activity↔place links (UC-19 to UC-21) | Phase 3 schema |
+| Decisions | F7 — votes and comments (UC-27, UC-28) | Phase 4 schema |
+| Public share | F8 — `share/[slug]` (UC-29, UC-30) | Phase 4; the route renders a placeholder |
+| Realtime | F9 — live updates (UC-31) | Phase 4; the tables are already in the `supabase_realtime` publication |
+
+---
+
+## 12. J — Automation coverage
+
+Setup, credentials and the writeback are documented in **06-Test-Automation-Setup.md**. This section is only the map from a row here to the spec that runs it.
+
+```
+cd frontend
+npm run test:e2e        # everything; writes results to the sheet
+npm run test:e2e:api    # suite E only, no browser, ~5s
+npx playwright test --grep "TC-B01"
+```
+
+| Section | Spec | Automated | Notes |
+|---|---|---|---|
+| §3 A — accounts | `tests/e2e/auth.spec.ts` | 10 of 14 | TC-A01 is opt-in (`E2E_ALLOW_SIGNUP=1`) — it creates a real account each run |
+| §4 B — trips | `tests/e2e/trips.spec.ts` | 5 of 19 | TC-B01 creates and then deletes its trip in a `finally`, so a failed assertion cannot leave an orphan |
+| §5 C — timeline | `tests/e2e/timeline.spec.ts` | 0 of 14 | Every row needs an activity fixture or a second role |
+| §6 D — members | `tests/e2e/members.spec.ts` | 0 of 16 | Blocked on the invite flow (F3, build step 7) |
+| §7 E — enforcement | `tests/api/permissions.spec.ts` | 7 of 17 | No browser. TC-E17 asserts a write **succeeds** — that is §5.0 working, not a hole |
+| §8 F — states, a11y | `tests/e2e/states-a11y.spec.ts` | 4 of 10 | TC-F09 needs a human with a screen reader |
+| §9 G — journeys | `tests/e2e/journeys.spec.ts` | 0 of 4 | E2E-3 is four real people for a week; it will never be a spec |
+| §10 H — regressions | `tests/e2e/regression.spec.ts` | 5 of 11 | The console and DOM checks — the cheapest real coverage here |
+
+**Conventions.** The case ID goes first in the test title (`test('TC-B01 creating a trip…')`), which is how a result finds its row. A title may carry more than one ID, and `REG-03 / REG-07 …` writes both. A case whose feature does not exist is `test.fixme()`, which reports Blocked. Never let a Stub row go green.
+
+**What the count means.** 31 of 105 passing is not 30% of Phase 1 tested. Suites C and D are 30 rows that are entirely unbuilt, and another 66 rows are Blocked behind missing features. What the passing rows do buy is that auth, trip creation, the anonymous API surface and five fixed regressions cannot rot unnoticed.
+
+---
+
+*Keep the Status column honest. It is the fastest way to tell a broken feature from an unbuilt one, so update it in the same change that moves a row from Stub to Ready. The sheet's Result column looks after itself and should not be hand-edited.*

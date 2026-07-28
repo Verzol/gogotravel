@@ -1,0 +1,75 @@
+name: E2E
+
+# The Google Sheet is updated by the run itself — see
+# frontend/tests/reporters/sheets-reporter.ts and docs/06-Test-Automation-Setup.md.
+# A missing secret degrades to "tests run, sheet untouched" rather than failing.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  # One writer at a time: two runs finishing together would race on the sheet.
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+
+      - name: Run the suite
+        env:
+          CI: "true"
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+
+          # Test accounts (§2 of the test plan). Absent ones make the specs that
+          # need them skip, not fail.
+          E2E_OWNER_EMAIL: ${{ secrets.E2E_OWNER_EMAIL }}
+          E2E_OWNER_PASSWORD: ${{ secrets.E2E_OWNER_PASSWORD }}
+          E2E_EDITOR_EMAIL: ${{ secrets.E2E_EDITOR_EMAIL }}
+          E2E_EDITOR_PASSWORD: ${{ secrets.E2E_EDITOR_PASSWORD }}
+          E2E_VIEWER_EMAIL: ${{ secrets.E2E_VIEWER_EMAIL }}
+          E2E_VIEWER_PASSWORD: ${{ secrets.E2E_VIEWER_PASSWORD }}
+
+          # Optional row ids that let suite E aim at something real.
+          E2E_TRIP_ID: ${{ secrets.E2E_TRIP_ID }}
+          E2E_DAY_ID: ${{ secrets.E2E_DAY_ID }}
+          E2E_OWNER_USER_ID: ${{ secrets.E2E_OWNER_USER_ID }}
+          E2E_VIEWER_MEMBER_ROW_ID: ${{ secrets.E2E_VIEWER_MEMBER_ROW_ID }}
+
+          # Writeback. GOOGLE_SERVICE_ACCOUNT_JSON is the base64 of the whole
+          # key file — base64 survives secret storage and shell quoting, which
+          # raw JSON with an embedded private key reliably does not.
+          GOOGLE_SHEETS_ID: ${{ secrets.GOOGLE_SHEETS_ID }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: npm run test:e2e
+
+      - name: Upload the HTML report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: frontend/playwright-report/
+          retention-days: 14
