@@ -12,3 +12,17 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+
+# Google service account key for the test-result writeback. Anything shared
+# with this account is readable by whoever holds the file — treat it as a
+# password, and never let a *-key.json into a commit.
+secrets/
+*-service-account.json
+*-sa-key.json
+gcp-*.json
+
+# Playwright
+frontend/test-results/
+frontend/playwright-report/
+frontend/playwright/.cache/
+frontend/tests/.auth/
