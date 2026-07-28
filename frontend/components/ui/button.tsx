@@ -1,3 +1,5 @@
+import * as React from "react"
+import Link from "next/link"
 import { Button as ButtonPrimitive } from "@base-ui/react/button"
 import { cva, type VariantProps } from "class-variance-authority"
 
@@ -40,19 +42,62 @@ const buttonVariants = cva(
   }
 )
 
+/**
+ * Base UI assumes the rendered element really is a `<button>` and warns in dev
+ * when it isn't — which is every `render={<Link />}`, since that produces an
+ * `<a>`. Deriving the flag here instead of at each call site means the warning
+ * can't come back the next time someone reaches for `render`.
+ *
+ * An explicit `nativeButton` still wins, for the cases this can't see: a
+ * function `render`, or a component that resolves to something other than what
+ * its name suggests.
+ */
+function rendersNativeButton(render: ButtonPrimitive.Props["render"]) {
+  if (render === undefined) return true
+  return React.isValidElement(render) && render.type === "button"
+}
+
 function Button({
   className,
   variant = "default",
   size = "default",
+  nativeButton,
+  render,
   ...props
 }: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
   return (
     <ButtonPrimitive
       data-slot="button"
+      render={render}
+      nativeButton={nativeButton ?? rendersNativeButton(render)}
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
     />
   )
 }
 
-export { Button, buttonVariants }
+/**
+ * A link that looks like a button.
+ *
+ * Deliberately not `<Button render={<Link />}>`: Base UI would stamp
+ * `role="button"` onto the `<a>`, so a screen reader would announce a
+ * navigation as a button, and none of Base UI's button behaviour is wanted on
+ * something that already navigates natively. This is just the same styling on
+ * a real link — middle-click, ⌘-click and "open in new tab" keep working.
+ */
+function ButtonLink({
+  className,
+  variant = "default",
+  size = "default",
+  ...props
+}: React.ComponentProps<typeof Link> & VariantProps<typeof buttonVariants>) {
+  return (
+    <Link
+      data-slot="button-link"
+      className={cn(buttonVariants({ variant, size, className }))}
+      {...props}
+    />
+  )
+}
+
+export { Button, ButtonLink, buttonVariants }

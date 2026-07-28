@@ -226,6 +226,7 @@ export type Database = {
           cover_url: string | null
           created_at: string
           currency: string
+          description: string | null
           destination: string | null
           end_date: string | null
           id: string
@@ -240,6 +241,7 @@ export type Database = {
           cover_url?: string | null
           created_at?: string
           currency?: string
+          description?: string | null
           destination?: string | null
           end_date?: string | null
           id?: string
@@ -254,6 +256,7 @@ export type Database = {
           cover_url?: string | null
           created_at?: string
           currency?: string
+          description?: string | null
           destination?: string | null
           end_date?: string | null
           id?: string
@@ -306,7 +309,53 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      create_trip: {
+        Args: {
+          p_currency: string
+          p_description?: string
+          p_destination: string
+          p_end_date: string
+          p_name: string
+          p_start_date: string
+        }
+        Returns: string
+      }
       join_trip_by_invite: { Args: { p_token: string }; Returns: string }
+      move_activity: {
+        Args: { p_activity_id: string; p_to_day_id: string; p_to_index: number }
+        Returns: undefined
+      }
+      preview_invite: {
+        Args: { p_token: string }
+        Returns: {
+          destination: string
+          end_date: string
+          name: string
+          outcome: string
+          role: string
+          start_date: string
+          trip_id: string
+        }[]
+      }
+      trip_days_at_risk: {
+        Args: { p_end_date: string; p_start_date: string; p_trip_id: string }
+        Returns: {
+          activity_count: number
+          day_count: number
+        }[]
+      }
+      update_trip: {
+        Args: {
+          p_currency: string
+          p_description?: string
+          p_destination: string
+          p_end_date: string
+          p_name: string
+          p_start_date: string
+          p_trip_id: string
+        }
+        Returns: undefined
+      }
     }
     Enums: {
       [_ in never]: never
