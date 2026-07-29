@@ -6,7 +6,8 @@ needed. The cloud project has email confirmation ON (mailer_autoconfirm=False),
 so each account exists immediately but cannot sign in until its link is opened.
 
 Re-running is safe: an address that already has an account is reported and left
-alone, and the .env.local block is replaced rather than appended twice.
+alone, its existing .env.local lines are preserved, and the generated block is
+replaced rather than appended twice.
 
 Each developer needs their own three accounts, since a hardcoded alias would
 create every teammate's fixtures under one person's inbox. Set E2E_SEED_ALIAS
@@ -85,15 +86,28 @@ def sign_up(url, key, email, password, display_name):
     return "created", payload.get("id", "")
 
 
-def write_env_block(path, lines):
+def write_env_block(path, lines, roles_written):
+    """Rewrite only the roles this run actually created.
+
+    An earlier version dropped *every* E2E_*_EMAIL/PASSWORD line and wrote back
+    only the new ones. Re-running after the first account existed therefore
+    deleted the credentials for every role it skipped — the passwords are
+    generated here and stored nowhere else, so they were simply gone. Anything
+    belonging to a role that was left alone has to survive untouched.
+    """
     original = io.open(path, encoding="utf-8").read()
-    # Drop previous email/password assignments so they can be rewritten, but
-    # keep anything else E2E_ (user ids, trip/day fixtures) — those are learned
-    # elsewhere and re-running the seeder must not silently discard them.
+    rewritten = {role.upper() for role in roles_written}
+
+    def is_stale(line):
+        match = re.match(r"^\s*E2E_([A-Z]+)_(EMAIL|PASSWORD)\s*=", line)
+        return bool(match) and match.group(1) in rewritten
+
+    # Keep every other E2E_ line (user ids, trip/day fixtures, roles skipped
+    # this run) — they are learned elsewhere and must not be silently discarded.
     kept = [
         ln
         for ln in original.splitlines()
-        if not re.match(r"^\s*E2E_[A-Z_]+_(EMAIL|PASSWORD)\s*=", ln)
+        if not is_stale(ln)
         and ln.strip() != "# --- Playwright test accounts (generated) ---"
     ]
     while kept and kept[-1].strip() == "":
@@ -116,6 +130,7 @@ def main():
     key = env["NEXT_PUBLIC_SUPABASE_ANON_KEY"]
 
     env_lines = []
+    created_roles = []
     report = []
 
     for role, display_name in ROLES:
@@ -134,10 +149,11 @@ def main():
 
         env_lines.append(f"E2E_{role.upper()}_EMAIL={email}")
         env_lines.append(f"E2E_{role.upper()}_PASSWORD={password}")
+        created_roles.append(role)
         report.append((role, email, status.upper(), display_name))
 
     if env_lines:
-        write_env_block(ENV_PATH, env_lines)
+        write_env_block(ENV_PATH, env_lines, created_roles)
 
     print(f"{'ROLE':<8} {'EMAIL':<44} {'STATUS':<15} DETAIL")
     for row in report:
