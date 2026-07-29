@@ -60,6 +60,7 @@ export default async function MembersPage({
             return (
               <li
                 key={member.id}
+                data-testid="member-row"
                 className="flex items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5"
               >
                 <Avatar className="size-8 shrink-0">

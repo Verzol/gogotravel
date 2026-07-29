@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarRange, Map, Users, Wallet } from "lucide-react";
+import { CalendarRange, House, Map, Wallet } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
@@ -12,17 +12,33 @@ import { cn } from "@/lib/utils";
  * Bottom tab bar on phones, inline tabs on desktop. Map and Budget are marked
  * "Soon" rather than hidden — the shape of the product should be visible from
  * the first screen, even while two of its views are still schema-less.
+ *
+ * **Members is deliberately not here.** It used to be, and it was the tab most
+ * people opened exactly twice: once to invite, once to see who was coming. The
+ * glanceable half of it — faces and attendance — moved onto Overview, and the
+ * managing half stayed at /trips/[tripId]/members, reachable from there. That
+ * keeps this bar at four, which is what a 390px phone can hold without each
+ * target dropping under a thumb's width.
+ *
+ * Overview's key is "" because it is the trip root, which is also why `current`
+ * below cannot be a plain startsWith.
  */
 const TABS = [
+  { key: "", label: "Overview", icon: House, soon: false },
   { key: "timeline", label: "Timeline", icon: CalendarRange, soon: false },
   { key: "map", label: "Map", icon: Map, soon: true },
   { key: "budget", label: "Budget", icon: Wallet, soon: true },
-  { key: "members", label: "Members", icon: Users, soon: false },
 ] as const;
 
 export function TripNav({ tripId }: { tripId: string }) {
   const pathname = usePathname();
-  const current = TABS.find((t) => pathname.startsWith(`/trips/${tripId}/${t.key}`));
+  const root = `/trips/${tripId}`;
+
+  // Longest match wins. A plain startsWith would make Overview ("" -> the root)
+  // match every sub-route, so every tab would read as active at once.
+  const current =
+    TABS.filter((t) => (t.key ? pathname.startsWith(`${root}/${t.key}`) : pathname === root))
+      .sort((a, b) => b.key.length - a.key.length)[0] ?? null;
 
   return (
     <>
@@ -37,7 +53,7 @@ export function TripNav({ tripId }: { tripId: string }) {
             return (
               <Link
                 key={key}
-                href={`/trips/${tripId}/${key}`}
+                href={key ? `${root}/${key}` : root}
                 aria-current={active ? "page" : undefined}
                 className={cn(
                   "-mb-px flex items-center gap-2 border-b-2 px-3 py-2.5 text-sm font-medium transition-colors",
@@ -70,7 +86,7 @@ export function TripNav({ tripId }: { tripId: string }) {
             return (
               <Link
                 key={key}
-                href={`/trips/${tripId}/${key}`}
+                href={key ? `${root}/${key}` : root}
                 aria-current={active ? "page" : undefined}
                 className={cn(
                   "flex flex-col items-center gap-1 py-2.5 text-[0.6875rem] font-medium transition-colors",
