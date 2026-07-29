@@ -18,6 +18,24 @@ import {
   rail,
 } from "../support/fixtures";
 
+/**
+ * "YYYY-MM-DD" for N days either side of today, N negative for the past.
+ *
+ * Deliberately hand-rolled rather than imported from lib/trips/schedule.ts: a
+ * countdown test that generates its dates with the same code it is checking
+ * would agree with itself no matter what either side did.
+ */
+function isoDaysFromToday(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  const m = `${d.getMonth() + 1}`.padStart(2, "0");
+  const day = `${d.getDate()}`.padStart(2, "0");
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+
+const TRIP_HERO = '[data-testid="trip-hero"]';
+const TRIP_CARD = '[data-testid="trip-card"]';
+
 const TRIP = {
   name: "Lisbon",
   destination: "Lisbon, Portugal",
@@ -264,7 +282,182 @@ test.describe("signed in as the owner", () => {
     }
   });
 
-  test.fixme("TC-B02 the dashboard card shows range, destination and counts", async () => {});
+  test("TC-B02 / TC-B18 the dashboard card shows range, destination and counts", async ({
+    page,
+  }) => {
+    test.slow();
+    const trip = await createTripFixture(page, "Dashboard card", {
+      start: "2026-09-01",
+      end: "2026-09-03",
+    });
+
+    try {
+      await page.goto("/dashboard");
+      const card = page.locator(TRIP_CARD).filter({ hasText: "Dashboard card" });
+      await expect(card).toHaveCount(1);
+
+      await expect(card).toContainText("Palawan, Philippines");
+      await expect(card).toContainText("1 member");
+      // Inclusive: 1–3 September is three days, not two. dayCount() in
+      // lib/format.ts is where that +1 lives.
+      await expect(card).toContainText("3 days");
+
+      // Budget is absent by design until Phase 2 — an empty or zero total would
+      // read as "nothing spent" rather than "not built" (PRD F2 AC4).
+      await expect(card).not.toContainText(/budget|total|\$|₫/i);
+    } finally {
+      await deleteTripFixture(page, trip.id, trip.name);
+    }
+  });
+
+  test("TC-B20 the nearest trip leads with a countdown", async ({ page }) => {
+    test.slow();
+    // Five days out, which every other spec's fixture (hardcoded 2026-09-01)
+    // is comfortably behind, so this trip is the nearest one on the account and
+    // has to lead. Relative rather than hardcoded: a fixed date silently stops
+    // testing anything once the calendar passes it.
+    const trip = await createTripFixture(page, "Countdown lead", {
+      start: isoDaysFromToday(5),
+      end: isoDaysFromToday(7),
+    });
+
+    try {
+      await page.goto("/dashboard");
+
+      // Which trip leads is the whole feature, so assert the lead slot itself
+      // rather than "the first link" — that is the Create a trip button.
+      const lead = page.locator(TRIP_HERO);
+      await expect(lead).toHaveCount(1);
+      await expect(lead).toContainText("Countdown lead");
+      await expect(lead).toContainText("In 5 days");
+    } finally {
+      await deleteTripFixture(page, trip.id, trip.name);
+    }
+  });
+
+  test("TC-B21 a finished trip folds into the past section", async ({ page }) => {
+    test.slow();
+    const trip = await createTripFixture(page, "Already home", {
+      start: isoDaysFromToday(-20),
+      end: isoDaysFromToday(-18),
+    });
+
+    try {
+      await page.goto("/dashboard");
+
+      // Collapsed, not gone. The distinction matters: a finished trip still
+      // holds the itinerary, so hiding it outright would lose it.
+      const past = page.locator("details");
+      await expect(past).toContainText("past trip");
+      await expect(
+        past.locator(TRIP_CARD).filter({ hasText: "Already home" }),
+      ).toHaveCount(1);
+
+      // And it must not be competing for attention at the top. Counting a
+      // filtered locator, not `expect(hero).not.toContainText(...)` — the
+      // negated form waits for a hero to exist and fails when none does, and
+      // "no hero at all" is a legitimate state here. This account holds only
+      // past trips whenever the other specs' fixtures happen to be between
+      // create and delete, so the negated form failed on timing alone.
+      await expect(
+        page.locator(TRIP_HERO).filter({ hasText: "Already home" }),
+      ).toHaveCount(0);
+    } finally {
+      await deleteTripFixture(page, trip.id, trip.name);
+    }
+  });
+
+  test("TC-B22 the trip root is Overview, with a countdown", async ({ page }) => {
+    test.slow();
+    const trip = await createTripFixture(page, "Overview landing", {
+      start: isoDaysFromToday(9),
+      end: isoDaysFromToday(12),
+    });
+
+    try {
+      // The root used to redirect to the timeline. It must not any more.
+      await page.goto(`/trips/${trip.id}`);
+      await expect(page).toHaveURL(new RegExp(`/trips/${trip.id}$`));
+      await expect(page.getByText("In 9 days")).toBeVisible();
+      await expect(
+        page.getByRole("link", { name: "Open the timeline" }),
+      ).toBeVisible();
+    } finally {
+      await deleteTripFixture(page, trip.id, trip.name);
+    }
+  });
+
+  test("TC-B23 Overview shows the roster and how full the plan is", async ({
+    page,
+  }) => {
+    test.slow();
+    const trip = await createTripFixture(page, "Overview progress", {
+      start: isoDaysFromToday(9),
+      end: isoDaysFromToday(11),
+    });
+
+    try {
+      await addActivity(page, 0, "Something on day one");
+
+      await page.goto(`/trips/${trip.id}`);
+
+      // The roster without navigating is the reason Members left the nav.
+      await expect(page.locator('[data-testid="overview-member"]')).toHaveCount(1);
+
+      // One of three days has anything on it.
+      const progress = page.locator('[data-testid="overview-progress"]');
+      await expect(progress).toContainText("1/3");
+      await expect(progress).toContainText("still just an idea");
+    } finally {
+      await deleteTripFixture(page, trip.id, trip.name);
+    }
+  });
+
+  test("TC-B24 Recently names who added what", async ({ page }) => {
+    test.slow();
+    const trip = await createTripFixture(page, "Overview recent");
+
+    try {
+      await addActivity(page, 0, "Bun bo Hue");
+
+      await page.goto(`/trips/${trip.id}`);
+      const recent = page.locator('[data-testid="overview-recent"]');
+
+      // "You" rather than your own name — the list is about people, and the
+      // viewer reading their own name back is oddly impersonal.
+      await expect(recent).toContainText("You");
+      await expect(recent).toContainText("added Bun bo Hue");
+      await expect(recent).toContainText("joined the trip");
+    } finally {
+      await deleteTripFixture(page, trip.id, trip.name);
+    }
+  });
+
+  test("TC-B25 Members left the nav but stays reachable", async ({ page }) => {
+    test.slow();
+    const trip = await createTripFixture(page, "Members reachable");
+
+    try {
+      await page.goto(`/trips/${trip.id}`);
+
+      const nav = page.getByRole("navigation", { name: "Trip views" });
+      await expect(nav.getByRole("link", { name: /Members/ })).toHaveCount(0);
+
+      // Demoted, not deleted: one tap from Overview, and the organizer gets an
+      // Invite shortcut so setup did not get slower (PRD F12 AC7).
+      await expect(page.getByRole("link", { name: /manage/ })).toBeVisible();
+      await page.getByRole("link", { name: "Invite" }).click();
+      await expect(page).toHaveURL(new RegExp(`/trips/${trip.id}/members`));
+      // By role: the empty-state copy "No invite links yet." also contains the
+      // phrase, so a bare text match is two elements.
+      await expect(
+        page.getByRole("heading", { name: "Invite links" }),
+      ).toBeVisible();
+    } finally {
+      await deleteTripFixture(page, trip.id, trip.name);
+    }
+  });
+
   test.fixme("TC-B04 trips longer than a year are refused", async () => {});
   test.fixme("TC-B06 currency round-trips", async () => {});
   test.fixme("TC-B07 the description round-trips into the textarea", async () => {});

@@ -2,9 +2,9 @@
   "mcpServers": {
     "google-sheets": {
       "command": "uvx",
-      "args": ["mcp-google-sheets@latest"],
+      "args": ["--with", "mcp<2", "mcp-google-sheets@0.6.3"],
       "env": {
-        "SERVICE_ACCOUNT_PATH": "${GOOGLE_SERVICE_ACCOUNT_KEY_FILE}",
+        "SERVICE_ACCOUNT_PATH": "${GOOGLE_SERVICE_ACCOUNT_KEY_FILE:-secrets/gogotravel-testing-503802-327ca468f171.json}",
         "DRIVE_FOLDER_ID": "${GOOGLE_DRIVE_FOLDER_ID:-}"
       }
     }

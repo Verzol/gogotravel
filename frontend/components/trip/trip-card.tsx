@@ -10,6 +10,7 @@ export function TripCard({ trip }: { trip: TripSummary }) {
   return (
     <Link
       href={`/trips/${trip.id}/timeline`}
+      data-testid="trip-card"
       className="group grid gap-3 rounded-xl border border-border bg-card p-4 shadow-xs transition-colors hover:border-primary/40 focus-visible:border-primary/40"
     >
       <div className="flex items-start justify-between gap-2">

@@ -7,9 +7,9 @@
 | **Document**     | Test Plan / Verification Sheet                                         |
 | **Product**      | GoGoTravel                                                             |
 | **Version**      | 0.1                                                                    |
-| **Last updated** | 2026-07-28                                                             |
-| **Status**       | Phase 1 in progress · 31 of 105 checks automated and passing            |
-| **Related**      | 02-PRD.md (§3 acceptance criteria, §7 definition of done) · 03-Architecture.md (§13 build plan) · 06-Test-Automation-Setup.md (Playwright + the Google Sheet) |
+| **Last updated** | 2026-07-29                                                             |
+| **Status**       | Phase 1 in progress · 73 of 118 checks automated and passing            |
+| **Related**      | 02-PRD.md (§3 acceptance criteria, §4 phase order, §7 definition of done) · 03-Architecture.md (§4.4 schema phasing, §10 use case map) · 06-Test-Automation-Setup.md (Playwright + the Google Sheet) |
 
 > **What this doc is:** every check worth running against Phase 1, with a status column that doubles as the record of what is actually built. See the legend below before reading a status. **Ready** means "worth running", not "passing".
 >
@@ -49,7 +49,7 @@ The sheet's Result column uses a separate vocabulary, written by the Playwright 
 
 Two rules for reporting:
 
-1. A **Stub** row failing is not a bug. It is the build order working as planned (03-Architecture.md §13).
+1. A **Stub** row failing is not a bug. It is the build order working as planned (02-PRD.md §4).
 2. Anything that leaks *raw Postgres or Supabase error text* into the UI is a bug regardless of row status. Every user-facing failure must be a plain sentence (PRD §6).
 
 ---
@@ -63,13 +63,17 @@ Two rules for reporting:
 | Env | `frontend/.env.local` with `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` |
 | Browsers | Chrome desktop + one real phone or device emulation at 390 px |
 
+**Browsers.** `npx playwright install chromium` is the whole install. The `mobile-390` project uses the iPhone 14 device descriptor for its viewport, touch and `isMobile` flags but **forces `browserName` back to chromium** — the descriptor's own default is webkit, which is not installed and which CI does not install either. What TC-F05 checks is a CSS breakpoint and a fixed bar, and chromium at 390 px answers that honestly. Real Safari is worth adding the day something engine-specific is under test.
+
+**`@responsive` rows run only in `mobile-390`.** The `chromium` project carries a matching `grepInvert`, because a bottom-bar assertion at 1280 px is checking a bar the breakpoint has hidden.
+
 **Accounts needed.** The cloud project has email confirmation **on** (`mailer_autoconfirm: false`), so `signUp` returns no session and the account must be confirmed from the inbox before first login. Run `python scripts/seed-test-accounts.py`, which creates all three, generates a password for each, and writes them into `frontend/.env.local`.
 
 | Role | Address | Display name | State |
 |---|---|---|---|
 | **owner** | `…+gogo-owner@gmail.com` | Mai Nguyen | Confirmed — the initials "MN" are the fixture TC-A05 wants |
-| **editor** | `…+gogo-editor@gmail.com` | Linh Tran | Confirmed. Also carries TC-A12, see below |
-| **viewer** | `…+gogo-viewer@gmail.com` | Binh Pham | **Not yet created** — blocked on the email rate limit |
+| **editor** | `…+gogo-editor@gmail.com` | Linh Tran | Recreated and confirmed 2026-07-29. Carries TC-A12, see below |
+| **viewer** | `…+gogo-viewer@gmail.com` | Binh Pham | Confirmed. This is the second account every role spec uses (`joinAs`), never the editor |
 
 Three things about these accounts are easy to get wrong:
 
@@ -77,7 +81,7 @@ Three things about these accounts are easy to get wrong:
 - Supabase rate-limits confirmation emails to roughly two per hour on the free tier. Seeding three accounts in one pass fails the third with `email rate limit exceeded`, which looks like a bug and is not. Wait and re-run; the script fills in only what is missing.
 - The sign-out test runs as the editor on purpose. `supabase.auth.signOut()` defaults to global scope and revokes every refresh token the user holds, so running it as the owner destroys the session of every owner test running in parallel. That surfaces as empty pages and missing menus rather than as an auth error. See REG-11.
 
-Fixture ids in `.env.local` (`E2E_TRIP_ID`, `E2E_DAY_ID`, `E2E_OWNER_USER_ID`, `E2E_VIEWER_MEMBER_ROW_ID`) let the §7 rows aim at real rows. Without them those specs Skip rather than fail.
+Fixture ids in `.env.local` (`E2E_TRIP_ID`, `E2E_DAY_ID`, `E2E_OWNER_USER_ID`, `E2E_VIEWER_MEMBER_ROW_ID`) let the §7 rows aim at real rows. Without them those specs Skip rather than fail. **They are unset today**, which is the only thing keeping TC-E04, E05, E06, E07, E14 and E17 from running — having all three logins is necessary but not sufficient, and it is easy to read a Skip there as an account problem when it is not.
 
 **Getting a JWT for the API-level tests in §7:**
 
@@ -135,6 +139,12 @@ Pass it as `-H "Authorization: Bearer $TOKEN"` alongside `-H "apikey: $ANON_KEY"
 | TC-B17 | security | Signed in as a non-member | Open `/trips/<someone-elses-id>/timeline` | 404. Denial and non-existence look identical | **Verified** (automated, passing 2026-07-28) |
 | TC-B18 | AC4 | — | Dashboard card | Days and members are computed and correct; **total budget is Phase 2** and absent by design | Ready |
 | TC-B19 | robustness | — | Open `/trips/not-a-uuid/timeline` | 404, no unhandled error page | **Verified** (automated, passing 2026-07-28) |
+| TC-B20 | F12 AC8 · UC-38 | A trip starting in a few days | Open the dashboard | It leads in the hero slot with an exact countdown ("In 5 days") | **Verified** (automated, passing 2026-07-29) |
+| TC-B21 | F12 AC8 · UC-38 | A trip whose end date has passed | Open the dashboard | It is inside the collapsed past section, and is not the hero | **Verified** (automated, passing 2026-07-29) |
+| TC-B22 | F12 AC1 · UC-36 | A trip starting in a few days | Open `/trips/{id}` | Overview renders — no redirect — with the countdown and a link to the timeline | **Verified** (automated, passing 2026-07-29) |
+| TC-B23 | F12 AC2, AC3 · UC-36 | A trip with one activity on the first of three days | Open `/trips/{id}` | The roster shows without navigating; progress reads 1/3 days planned | **Verified** (automated, passing 2026-07-29) |
+| TC-B24 | F12 AC4 · UC-37 | An activity added by the viewer | Read the Recently list | "You added …" and "joined the trip", newest first | **Verified** (automated, passing 2026-07-29) |
+| TC-B25 | F12 AC7 · UC-36 | Organizer on any trip | Check the nav, then press Invite | No Members tab; Invite lands on the members screen | **Verified** (automated, passing 2026-07-29) |
 
 ---
 
@@ -145,17 +155,24 @@ Pass it as `-H "Authorization: Bearer $TOKEN"` alongside `-H "apikey: $ANON_KEY"
 | TC-C01 | AC1 · UC-14 | TC-B01 | Open the timeline | One rail per day, ascending by date, each labelled with weekday and date | Ready |
 | TC-C02 | AC1 | Trip with null dates (SQL only — the form requires dates) | Open the timeline | Empty state; the organizer sees a "Set the dates" link, others see the passive copy | Ready |
 | TC-C03 | AC1 | Activities inserted by SQL | Open the timeline | Timed activities come first in clock order, then untimed ones by `sort_order` | Ready |
-| TC-C04 | AC6 · UC-14 | Viewer on the trip | Open the timeline | The read-only banner shows; no "Add" buttons or activity menus render | Ready |
+| TC-C04 | AC6 · UC-14 | Viewer on the trip | Open the timeline | The read-only banner shows; no "Add" buttons, status/edit/delete buttons, time chip or drag grips render | Ready |
 | TC-C05 | AC2 · UC-15 | Editor | Add an activity with a title only | Persists, appears under the day with status `idea` | Ready |
-| TC-C06 | AC2 | Editor | Add with time, category and notes | All fields persist and render | Ready |
+| TC-C06 | AC2 | Editor | Add with start time, end time, category and notes | All fields persist and render; the card shows `09:00 – 11:30` | Ready |
 | TC-C07 | AC2 | Editor | Submit with an empty title | Field error, nothing created | Ready (validation only) |
-| TC-C08 | AC2 | Editor | Enter `25:99` as the time | Field error "Use HH:MM." | Ready (validation only) |
-| TC-C09 | AC3 · UC-17 | An activity exists | Menu → Confirmed | The badge changes and survives a reload | Ready |
-| TC-C10 | UC-16 | An activity exists | Menu → Edit, change the title | Persists | Ready |
-| TC-C11 | UC-16 | An activity exists | Menu → Delete | Removed for everyone | Ready |
-| TC-C12 | AC4 · UC-18 | Two activities in a day | Drag to reorder | Order persists for every member | **Stub** — the RPC and the `moveActivity` action are done; there is no drag client yet |
-| TC-C13 | AC4 | Two days with activities | Drag an activity to another day | Moves and renumbers | **Stub** — same missing drag client as TC-C12 |
+| TC-C08 | AC2 | Editor | Enter `25:99` as the time | Field error "Use HH:MM." | **Not reachable through the UI** — both fields are `<input type="time">`, so the browser never posts an out-of-range value. The rule still holds server-side (`timeField` in `app/actions/activities.ts`) |
+| TC-C09 | AC3 · UC-17 | An activity exists | Press the Confirmed button on the card | The badge changes and survives a reload | Ready |
+| TC-C10 | UC-16 | An activity exists | Press Edit, change the title | Persists; the time is not lost | Ready |
+| TC-C11 | UC-16 | An activity exists | Press Remove | A confirmation names the activity; "Keep it" leaves it alone, "Remove" deletes it for everyone | Ready |
+| TC-C12 | AC4 · UC-18 | Two untimed activities in a day | Drag to reorder | Order persists for every member | Ready |
+| TC-C13 | AC4 · UC-18 | Two days with activities | Drag an activity to another day | Moves and renumbers | Ready |
 | TC-C14 | AC5, AC7 | — | Place and expense links | — | Deferred (Phase 2/3) |
+| TC-C15 | UC-15 | Editor | Add an idea with no day (`Add idea` in the pool) | Lands in "Ideas without a day", not on any rail | Ready |
+| TC-C16 | UC-18 | An idea in the pool, a trip with days | Drag it onto a day | Leaves the pool, appears on that day, survives a reload | Ready |
+| TC-C17 | UC-18 | An activity on a day | Drag it back into the pool | Leaves the day, appears in the pool, keeps its time | Ready |
+| TC-C18 | UC-18b | An untimed activity on a day | Press its time chip | The picker opens seeded with the end of that day's latest activity | Ready |
+| TC-C19 | UC-18b | The picker is open with a start time | Press a quick duration (`+2h`) | The end time fills; the card shows the range after saving | Ready |
+| TC-C20 | UC-18b | Two activities whose times overlap | Set the second into the first's range | A warning names the clash; saving is still allowed (a group can split up) | Ready |
+| TC-C21 | UC-18b | A timed activity | Press the chip, then "Clear time" | Both times clear and the card returns to the untimed tray | **Stub** — the control exists, no spec yet |
 
 ---
 
@@ -221,9 +238,9 @@ PostgREST also resolves an RPC by argument name before it checks permissions. Ge
 | TC-F01 | Dashboard with no trips | Empty state with a "Create a trip" call to action | **Verified** (automated, passing 2026-07-28) |
 | TC-F02 | Loading | `dashboard/loading.tsx` and the timeline skeleton show during navigation, no layout jump | Ready |
 | TC-F03 | Error boundary | Force a failure; `error.tsx` shows a readable message and a retry, never a stack trace | Ready |
-| TC-F04 | Unknown trip | `not-found.tsx` with a route back to the dashboard | **Verified** (automated, passing 2026-07-28) |
-| TC-F05 | Mobile ≤ 640 px | The four trip views appear as a fixed bottom bar clear of the iOS home indicator | Ready |
-| TC-F06 | Desktop | The same four as inline tabs under the trip header; Map and Budget marked "Soon" | Ready |
+| TC-F04 | Unknown trip | `not-found.tsx` with a route back to the dashboard | **Green for the wrong reason.** The spec asserts only `status < 500`, so it would pass whatever rendered — and what renders today is the framework's bare 404, not `trips/[tripId]/not-found.tsx`. See the note under §10 |
+| TC-F05 | Mobile ≤ 640 px | The four trip views (Overview, Timeline, Map, Budget) appear as a fixed bottom bar clear of the iOS home indicator | **Verified** (automated, passing 2026-07-29) |
+| TC-F06 | Desktop | The same four as inline tabs under the trip header; Map and Budget marked "Soon"; exactly one tab is `aria-current` | **Verified** (automated, passing 2026-07-29) |
 | TC-F07 | Dark mode | Every screen is legible; no fixed light-only colours | Ready |
 | TC-F08 | Keyboard | Every control is reachable by Tab with a visible focus ring; dialogs trap focus and close on Escape | **Verified** (automated, passing 2026-07-28) |
 | TC-F09 | Screen reader | Button-styled links announce as **links**, not buttons; icon-only buttons have labels | Ready |
@@ -255,6 +272,17 @@ The same trip opened by all three roles in three browsers, walking every control
 
 Things already found and fixed. They must stay fixed.
 
+> **Open defect, found 2026-07-29 while building TC-D12.** `app/trips/[tripId]/not-found.tsx` renders for some denials and not others, and the split is a Next.js boundary rule rather than anything intentional:
+>
+> | Denial | Thrown from | What renders |
+> |---|---|---|
+> | Non-owner opens Settings | `settings/page.tsx:23`, a **page** | The designed page. TC-B16 asserts this and passes |
+> | Non-member or unknown trip | `layout.tsx:14` via `getTripContext()`, a **layout** | The framework's bare "404 / This page could not be found." |
+>
+> A `notFound()` thrown from a layout bubbles *past* the `not-found.tsx` beside it, so the membership check — the case the file's own comment was written for — is the one it misses. **Nothing leaks**: both cases still return 404 and stay indistinguishable, which is the security property. What is lost is the explanation and the route back to the dashboard.
+>
+> The fix is to move the membership check out of the layout, or add a boundary above it — not to edit `not-found.tsx`, which is fine. TC-F04 did not catch this because it asserts only `status < 500`; TC-D12 deliberately asserts the 404 status rather than the copy, so it will not turn red when this is fixed.
+
 | ID | What broke | How to catch it returning | Status |
 |---|---|---|---|
 | REG-01 | Base UI logged "expected a native `<button>` because the `nativeButton` prop is true" — `<Button render={<Link/>}>` renders an `<a>` | Open `/`, `/dashboard`, `/dashboard/new`, a trip timeline, and the user menu with the console open. It must stay clean | Fixed, now guarded by an automated check (passing 2026-07-28) |
@@ -265,7 +293,7 @@ Things already found and fixed. They must stay fixed.
 | REG-06 | Raw Postgres text reaching the UI | Force any action to fail; the message must be a plain sentence | Ready |
 | REG-07 | Every dropdown menu crashed — `DropdownMenuLabel` renders Base UI's `Menu.GroupLabel`, which throws "MenuGroupContext is missing" outside a `Menu.Group`. It took down the account menu (so **sign out was unreachable**), the activity menu and the member actions menu | Open each of the three menus with the console open; they must render and stay clean | Fixed, now guarded by an automated check (passing 2026-07-28) |
 | REG-08 | Server logs printed `[action:createTrip] {}` — logging an Error-shaped value directly prints nothing useful, because `message` and `stack` are non-enumerable | Force an action to fail; the log line must carry `message`, and `code` when Postgres supplied one | Fixed |
-| REG-09 | Creating a trip failed with `42501 new row violates row-level security policy for table "trips"`, while the caller satisfied the policy on every measurable count | Create a trip, then edit and delete it. A 42501 from any of the three means the policy rewrite in `20260727190000` regressed — read 03-Architecture.md §5.4 before treating it as new | Fixed by rewrite |
+| REG-09 | Creating a trip failed with `42501 new row violates row-level security policy for table "trips"`, while the caller satisfied the policy on every measurable count | Create a trip, then edit and delete it. A 42501 from any of the three means the policy rewrite in `20260727190000` regressed — read the `create_trip` privilege row in 03-Architecture.md §9 before treating it as new | Fixed by rewrite |
 | REG-10 | Accounts created before the `handle_new_user()` trigger existed had no `public.users` row, so `trips.owner_id` could not satisfy its foreign key | Sign in with the oldest account and create a trip. A `23503` means the backfill missed someone | Fixed — though it turned out not to be the cause of REG-09 |
 | REG-11 | `supabase.auth.signOut()` defaults to global scope, so it revokes every refresh token the user holds rather than only the calling browser's. TC-A12 running as the owner killed every other owner session mid-run, and those specs failed as empty pages and missing menus rather than as an auth error | Keep TC-A12 on the editor account. If owner-session specs start failing in clusters while passing alone, suspect this before the selectors. This is a product decision rather than a defect: signing out on a phone also signs out a laptop. `scope: 'local'` in `app/actions/auth.ts` changes it | Contained in the suite; the product behaviour is unchanged and deliberate |
 
@@ -280,6 +308,9 @@ Things already found and fixed. They must stay fixed.
 | Decisions | F7 — votes and comments (UC-27, UC-28) | Phase 4 schema |
 | Public share | F8 — `share/[slug]` (UC-29, UC-30) | Phase 4; the route renders a placeholder |
 | Realtime | F9 — live updates (UC-31) | Phase 4; the tables are already in the `supabase_realtime` publication |
+| Prep list | F10 — shared checklist (UC-32 to UC-34) | **Proposed, not committed** (2026-07-29). No `trip_tasks` migration, and the estimated-cost bridge needs Phase 2 |
+| Member labels | F11 — responsibility tags (UC-35) | **Proposed, not committed** (2026-07-29). One column on `trip_members`; small enough to land in Phase 1 |
+The last two are deliberately not TC rows. A case ID implies an agreed behaviour worth failing over, and these are still an argument — adding fourteen Blocked rows would move the denominator without telling anyone anything. They graduate into suite rows when the design is committed, not before.
 
 ---
 
@@ -296,18 +327,22 @@ npx playwright test --grep "TC-B01"
 
 | Section | Spec | Automated | Notes |
 |---|---|---|---|
-| §3 A — accounts | `tests/e2e/auth.spec.ts` | 10 of 14 | TC-A01 is opt-in (`E2E_ALLOW_SIGNUP=1`) — it creates a real account each run |
-| §4 B — trips | `tests/e2e/trips.spec.ts` | 5 of 19 | TC-B01 creates and then deletes its trip in a `finally`, so a failed assertion cannot leave an orphan |
-| §5 C — timeline | `tests/e2e/timeline.spec.ts` | 0 of 14 | Every row needs an activity fixture or a second role |
-| §6 D — members | `tests/e2e/members.spec.ts` | 0 of 16 | Blocked on the invite flow (F3, build step 7) |
-| §7 E — enforcement | `tests/api/permissions.spec.ts` | 7 of 17 | No browser. TC-E17 asserts a write **succeeds** — that is §5.0 working, not a hole |
-| §8 F — states, a11y | `tests/e2e/states-a11y.spec.ts` | 4 of 10 | TC-F09 needs a human with a screen reader |
+| §3 A — accounts | `tests/e2e/auth.spec.ts` | 9 of 14 | TC-A01 is opt-in (`E2E_ALLOW_SIGNUP=1`) — it creates a real account each run |
+| §4 B — trips | `tests/e2e/trips.spec.ts` | 17 of 25 | TC-B01 creates and then deletes its trip in a `finally`, so a failed assertion cannot leave an orphan |
+| §5 C — timeline | `tests/e2e/timeline.spec.ts` | 19 of 21 | The pool, the time picker and both drag directions all build and tear down their own trip |
+| §6 D — members | `tests/e2e/members.spec.ts` | 14 of 16 | Built 2026-07-29. TC-D05/TC-D08 stay Blocked: `createInvite()` takes `expiresInDays` but the panel renders no control for it |
+| §7 E — enforcement | `tests/api/permissions.spec.ts` | 7 of 17 | No browser. Six rows wait on **fixture ids**, not on a login (see §2); TC-E17 asserts a write **succeeds** — that is §5.0 working, not a hole |
+| §8 F — states, a11y | `tests/e2e/states-a11y.spec.ts` | 6 of 10 | TC-F05/TC-F06 pin the nav to four views and would catch a fifth tab; TC-F09 needs a human with a screen reader |
 | §9 G — journeys | `tests/e2e/journeys.spec.ts` | 0 of 4 | E2E-3 is four real people for a week; it will never be a spec |
-| §10 H — regressions | `tests/e2e/regression.spec.ts` | 5 of 11 | The console and DOM checks — the cheapest real coverage here |
+| §10 H — regressions | `tests/e2e/regression.spec.ts` | 4 of 11 | The console and DOM checks — the cheapest real coverage here |
+
+**Parallelism is capped at four workers locally** (`playwright.config.ts`), two on CI. Every browser row builds a real trip against the cloud project, and `proxy.ts` verifies the JWT over the network on each request; at eight workers the dev server queued badly enough that assertions timed out in clusters. If browser rows start failing together, check the worker count before the selectors — the symptom looks exactly like REG-11.
 
 **Conventions.** The case ID goes first in the test title (`test('TC-B01 creating a trip…')`), which is how a result finds its row. A title may carry more than one ID, and `REG-03 / REG-07 …` writes both. A case whose feature does not exist is `test.fixme()`, which reports Blocked. Never let a Stub row go green.
 
-**What the count means.** 31 of 105 passing is not 30% of Phase 1 tested. Suites C and D are 30 rows that are entirely unbuilt, and another 66 rows are Blocked behind missing features. What the passing rows do buy is that auth, trip creation, the anonymous API surface and five fixed regressions cannot rot unnoticed.
+**What the count means.** 73 of 118 passing is not 62% of Phase 1 tested. Six rows in suite E wait on fixture ids rather than on any missing feature, three more are deliberate `test.fixme` placeholders, and the rest are Blocked behind features that do not exist yet. What the passing rows do buy is that auth, trip creation, the whole timeline — including the unscheduled pool, the time picker and both drag directions — the whole member and invite loop, the anonymous API surface, and four fixed regressions cannot rot unnoticed.
+
+> The sheet is built from this file and does not add rows by itself: the reporter writes results into rows that already exist and skips anything else with `is not a row in 'Test Cases'`. TC-C15 to TC-C21 were added to the sheet on 2026-07-29 and sit on "Not Run" until the next run fills them. Add a case here and to the sheet in the same pass, or the result quietly goes nowhere.
 
 ---
 

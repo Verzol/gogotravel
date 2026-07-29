@@ -22,13 +22,22 @@ import type { Activity } from "@/lib/timeline/reorder";
 type TicketProps = {
   activity: Activity;
   /** Which day this card currently sits in — the collision pass reads it off
-   *  the droppable to pick a slot inside the day the pointer is over. */
-  dayId: string;
+   *  the droppable to pick a slot inside the day the pointer is over. `null`
+   *  means the card is in the trip-wide pool, not on any day yet. */
+  dayId: string | null;
   tripId: string;
   canEdit: boolean;
+  /** Passed straight through to the ticket for its clash hint. */
+  siblings?: Activity[];
 };
 
-export function SortableTicket({ activity, dayId, tripId, canEdit }: TicketProps) {
+export function SortableTicket({
+  activity,
+  dayId,
+  tripId,
+  canEdit,
+  siblings,
+}: TicketProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({ id: activity.id, data: { dayId }, disabled: !canEdit });
 
@@ -42,6 +51,7 @@ export function SortableTicket({ activity, dayId, tripId, canEdit }: TicketProps
         activity={activity}
         tripId={tripId}
         canEdit={canEdit}
+        siblings={siblings}
         handle={
           canEdit && (
             <DragHandle
@@ -57,7 +67,13 @@ export function SortableTicket({ activity, dayId, tripId, canEdit }: TicketProps
   );
 }
 
-export function MovableTicket({ activity, dayId, tripId, canEdit }: TicketProps) {
+export function MovableTicket({
+  activity,
+  dayId,
+  tripId,
+  canEdit,
+  siblings,
+}: TicketProps) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: activity.id,
     data: { dayId },
@@ -70,6 +86,7 @@ export function MovableTicket({ activity, dayId, tripId, canEdit }: TicketProps)
         activity={activity}
         tripId={tripId}
         canEdit={canEdit}
+        siblings={siblings}
         handle={
           canEdit && (
             <DragHandle

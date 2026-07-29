@@ -9,6 +9,15 @@ import { test, expect, type Page } from "@playwright/test";
 
 import { STORAGE_STATE } from "../../playwright.config";
 import { account } from "../support/env";
+import { createTrip, deleteTrip } from "../support/fixtures";
+
+/**
+ * The trip views, in nav order. Members is deliberately absent — it stopped
+ * being a top-level tab when Overview absorbed the roster (PRD F12). If this
+ * list and components/trip/trip-nav.tsx ever disagree, the nav is the source of
+ * truth and this is the thing that is stale.
+ */
+const TRIP_VIEWS = ["Overview", "Timeline", "Map", "Budget"];
 
 /** Screens that must be clean on every Phase 1 sweep. */
 const SIGNED_OUT_SCREENS = ["/", "/login", "/signup"];
@@ -52,12 +61,13 @@ test.describe("signed in as the owner", () => {
 
   test("TC-F01 the dashboard has an empty state or a trip list", async ({ page }) => {
     await page.goto("/dashboard");
-    const hasCta = await page
-      .getByRole("link", { name: /create a trip|new trip/i })
-      .first()
-      .isVisible()
-      .catch(() => false);
-    expect(hasCta).toBe(true);
+    // toBeVisible() rather than isVisible(): the latter answers immediately, so
+    // a dashboard still rendering reads as "no CTA" and the row fails for
+    // timing rather than for the thing it is checking. That is what made this
+    // pass alone and fail inside a full run.
+    await expect(
+      page.getByRole("link", { name: /create a trip|new trip/i }).first(),
+    ).toBeVisible();
   });
 
   test("TC-F10 no console warnings on the signed-in Phase 1 screens", async ({
@@ -95,14 +105,61 @@ test.describe("signed in as the owner", () => {
 
   // Desktop-only, so it belongs here rather than under the @responsive tag the
   // mobile-390 project greps for.
-  test.fixme("TC-F06 desktop navigation is inline tabs", async () => {});
+  test("TC-F06 desktop navigation is inline tabs", async ({ page }) => {
+    test.slow();
+    const trip = await createTrip(page, "Desktop nav");
+
+    try {
+      await page.goto(`/trips/${trip.id}`);
+      const nav = page.getByRole("navigation", { name: "Trip views" });
+
+      // Two navs are rendered and CSS hides one; :visible is what separates
+      // the desktop row from the mobile bar without duplicating the breakpoint.
+      const tabs = nav.locator("a:visible");
+      await expect(tabs).toHaveText(
+        TRIP_VIEWS.map((v) => new RegExp(`^${v}`)),
+      );
+
+      await expect(nav.getByRole("link", { name: /Members/ })).toHaveCount(0);
+      await expect(nav.getByText("Soon")).toHaveCount(2);
+
+      // Landing on the trip root marks Overview, not everything: the tab keys
+      // are prefixes of one another, so a naive startsWith lights them all.
+      const active = nav.locator('a:visible[aria-current="page"]');
+      await expect(active).toHaveCount(1);
+      await expect(active).toContainText("Overview");
+    } finally {
+      await deleteTrip(page, trip.id, trip.name);
+    }
+  });
 });
 
 test.describe("mobile", () => {
   test.use({ storageState: STORAGE_STATE.owner });
   test.skip(!account("owner"), "Needs E2E_OWNER_EMAIL / E2E_OWNER_PASSWORD.");
 
-  test.fixme("TC-F05 mobile navigation is a bottom bar @responsive", async () => {
-    // Needs a trip to open; wire this once TC-B01 leaves a fixture behind.
+  test("TC-F05 mobile navigation is a bottom bar @responsive", async ({ page }) => {
+    test.slow();
+    const trip = await createTrip(page, "Mobile nav");
+
+    try {
+      await page.goto(`/trips/${trip.id}`);
+      const bar = page.getByRole("navigation", { name: "Trip views" });
+      const tabs = bar.locator("a:visible");
+
+      await expect(tabs).toHaveText(TRIP_VIEWS.map((v) => new RegExp(`^${v}`)));
+
+      // Four is the point of the exercise: Members was dropped from the bar so
+      // each target stays wide enough for a thumb at 390px.
+      await expect(tabs).toHaveCount(4);
+
+      const box = await tabs.first().boundingBox();
+      const viewport = page.viewportSize();
+      expect(box).not.toBeNull();
+      // Pinned to the bottom of the viewport, not scrolled into the flow.
+      expect(box!.y).toBeGreaterThan((viewport?.height ?? 844) * 0.6);
+    } finally {
+      await deleteTrip(page, trip.id, trip.name);
+    }
   });
 });

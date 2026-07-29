@@ -1,4 +1,5 @@
 import type { TripRole } from "@/lib/auth/roles";
+import { getUser } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import type { FormState } from "@/lib/forms";
 
@@ -30,11 +31,10 @@ export async function requireTripRole(
   tripId: string,
   roles: TripRole[],
 ): Promise<Guard> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getUser();
   if (!user) return { ok: false, state: NOT_SIGNED_IN };
+
+  const supabase = await createClient();
 
   // A non-member gets no row back rather than an error — the roster is
   // members-only in RLS, so "not a member" and "no such trip" are the same
@@ -58,10 +58,7 @@ export async function requireTripRole(
 export async function requireSignedIn(): Promise<
   { ok: true; userId: string } | { ok: false; state: FormState }
 > {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getUser();
   if (!user) return { ok: false, state: NOT_SIGNED_IN };
   return { ok: true, userId: user.id };
 }

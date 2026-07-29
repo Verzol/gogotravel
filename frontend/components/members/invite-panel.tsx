@@ -106,7 +106,10 @@ function InviteRow({
   }
 
   return (
-    <li className="flex flex-wrap items-center gap-2 rounded-lg border border-border px-3 py-2">
+    <li
+      data-testid="invite-row"
+      className="flex flex-wrap items-center gap-2 rounded-lg border border-border px-3 py-2"
+    >
       <Link2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
       <span className="tabular min-w-0 flex-1 truncate text-xs text-muted-foreground">
         /join/{invite.token}

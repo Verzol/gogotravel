@@ -82,6 +82,31 @@ export function formatTime(time: string | null): string | null {
   return `${h.padStart(2, "0")}:${m ?? "00"}`;
 }
 
+/**
+ * "09:00 – 11:30", or just "09:00" when nothing says when it ends.
+ *
+ * An end without a start is not rendered at all: the database rejects that
+ * combination (activities_end_needs_start), so showing something for it would
+ * only paper over a row that should not exist.
+ */
+export function formatTimeRange(
+  start: string | null,
+  end: string | null,
+): string | null {
+  const from = formatTime(start);
+  if (!from) return null;
+  const to = formatTime(end);
+  return to ? `${from} – ${to}` : from;
+}
+
+/** "2h", "45m", "1h 30m" — how long something runs, for a hint line. */
+export function formatDuration(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (!h) return `${m}m`;
+  return m ? `${h}h ${m}m` : `${h}h`;
+}
+
 /** Inclusive night count between two dates, or null if either is missing. */
 export function nightCount(start: string | null, end: string | null): number | null {
   if (!start || !end) return null;
@@ -93,6 +118,35 @@ export function nightCount(start: string | null, end: string | null): number | n
 export function dayCount(start: string | null, end: string | null): number | null {
   const nights = nightCount(start, end);
   return nights === null ? null : nights + 1;
+}
+
+/**
+ * "just now" / "2h ago" / "yesterday" / "3 Aug" — for a TIMESTAMPTZ.
+ *
+ * Unlike everything above this takes a real instant, not a calendar string, so
+ * `new Date()` is correct here rather than the bug it would be for a DATE.
+ *
+ * It falls back to an absolute date after a week: "8 days ago" is arithmetic
+ * the reader has to undo, while "3 Aug" is the answer they wanted.
+ */
+export function formatRelative(iso: string, now: Date = new Date()): string {
+  const ms = now.getTime() - new Date(iso).getTime();
+  const minutes = Math.floor(ms / 60_000);
+
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+
+  const days = Math.floor(hours / 24);
+  if (days === 1) return "yesterday";
+  if (days < 7) return `${days} days ago`;
+
+  return new Date(iso).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+  });
 }
 
 /** "3 days" / "1 day" */

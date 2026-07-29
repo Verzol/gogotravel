@@ -50,6 +50,13 @@
   --color-status-maybe: var(--status-maybe);
   --color-status-confirmed: var(--status-confirmed);
 
+  /* Category tags: pastel, one hue per category, kept lower-chroma than the
+     status/signal colours above so a tag never reads as a state change. */
+  --color-category-food: var(--category-food);
+  --color-category-sightseeing: var(--category-sightseeing);
+  --color-category-transport: var(--category-transport);
+  --color-category-stay: var(--category-stay);
+
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -99,6 +106,11 @@
   --status-idea: oklch(0.60 0.015 200);
   --status-maybe: oklch(0.80 0.14 75);
   --status-confirmed: oklch(0.48 0.09 195);
+
+  --category-food: oklch(0.58 0.10 45);
+  --category-sightseeing: oklch(0.55 0.09 235);
+  --category-transport: oklch(0.55 0.09 295);
+  --category-stay: oklch(0.55 0.08 155);
 }
 
 .dark {
@@ -139,6 +151,11 @@
   --status-idea: oklch(0.70 0.015 205);
   --status-maybe: oklch(0.82 0.14 78);
   --status-confirmed: oklch(0.72 0.10 190);
+
+  --category-food: oklch(0.78 0.09 45);
+  --category-sightseeing: oklch(0.78 0.08 235);
+  --category-transport: oklch(0.78 0.08 295);
+  --category-stay: oklch(0.76 0.08 155);
 }
 
 @layer base {
@@ -155,6 +172,31 @@
   .tabular {
     font-variant-numeric: tabular-nums;
     @apply font-mono;
+  }
+
+  /*
+   * Tailwind v4's Preflight sets `cursor: default` on buttons, so every button
+   * in the app lost its hand cursor in the v3 -> v4 move. Restore it here once
+   * rather than adding `cursor-pointer` to each component: this catches Base UI
+   * primitives (which render their own elements) and anything added later, and
+   * there is only one place to look when a control feels dead under the mouse.
+   *
+   * This is the base layer, so any `cursor-*` utility still wins: menu and
+   * select items keep the arrow they ask for with `cursor-default`, and the
+   * drag grips keep `cursor-grab` / `active:cursor-grabbing`.
+   */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"]),
+  summary,
+  label[for],
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  [role="button"][aria-disabled="true"] {
+    cursor: not-allowed;
   }
 }
 

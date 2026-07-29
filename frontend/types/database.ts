@@ -44,39 +44,45 @@ export type Database = {
           category: string | null
           created_at: string
           created_by: string | null
-          day_id: string
+          day_id: string | null
+          end_time: string | null
           id: string
           notes: string | null
           sort_order: number
           start_time: string | null
           status: string
           title: string
+          trip_id: string
           updated_at: string
         }
         Insert: {
           category?: string | null
           created_at?: string
           created_by?: string | null
-          day_id: string
+          day_id?: string | null
+          end_time?: string | null
           id?: string
           notes?: string | null
           sort_order?: number
           start_time?: string | null
           status?: string
           title: string
+          trip_id: string
           updated_at?: string
         }
         Update: {
           category?: string | null
           created_at?: string
           created_by?: string | null
-          day_id?: string
+          day_id?: string | null
+          end_time?: string | null
           id?: string
           notes?: string | null
           sort_order?: number
           start_time?: string | null
           status?: string
           title?: string
+          trip_id?: string
           updated_at?: string
         }
         Relationships: [
@@ -92,6 +98,13 @@ export type Database = {
             columns: ["day_id"]
             isOneToOne: false
             referencedRelation: "days"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "activities_trip_id_fkey"
+            columns: ["trip_id"]
+            isOneToOne: false
+            referencedRelation: "trips"
             referencedColumns: ["id"]
           },
         ]
@@ -322,7 +335,11 @@ export type Database = {
       }
       join_trip_by_invite: { Args: { p_token: string }; Returns: string }
       move_activity: {
-        Args: { p_activity_id: string; p_to_day_id: string; p_to_index: number }
+        Args: {
+          p_activity_id: string
+          p_to_day_id: string | null
+          p_to_index: number
+        }
         Returns: undefined
       }
       preview_invite: {

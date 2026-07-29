@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 
 import type { TripRole } from "@/lib/auth/roles";
+import { getUser } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { describeCause } from "@/lib/forms";
 import { compareActivities } from "@/lib/timeline/reorder";
@@ -16,11 +17,10 @@ import type { DayWithActivities, TripContext, TripSummary } from "@/lib/data/typ
 
 /** Trips the signed-in user is a member of, soonest first. */
 export async function listTrips(): Promise<TripSummary[]> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getUser();
   if (!user) return [];
+
+  const supabase = await createClient();
 
   // Two queries rather than one: the viewer's own role needs the roster
   // filtered to them, while memberCount needs it unfiltered, and asking
@@ -59,12 +59,10 @@ export async function listTrips(): Promise<TripSummary[]> {
  * real (docs/03-Architecture.md §5).
  */
 export async function getTripContext(tripId: string): Promise<TripContext> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getUser();
   if (!user) notFound();
 
+  const supabase = await createClient();
   const [{ data: trip, error: tripError }, { data: members, error: memberError }] =
     await Promise.all([
       supabase.from("trips").select("*").eq("id", tripId).maybeSingle(),
@@ -115,6 +113,33 @@ export async function getTripDays(tripId: string): Promise<DayWithActivities[]> 
     ...day,
     activities: day.activities.slice().sort(compareActivities),
   }));
+}
+
+/**
+ * Activities not yet assigned to a Day — the pool a card sits in before it's
+ * dragged onto one.
+ *
+ * Sorted exactly like a day, because a pool card may carry a time: noting "the
+ * 09:00 tour" before deciding which morning is a normal way to use this. The
+ * ordering has to match compareActivities() or the optimistic paint after a
+ * drop would disagree with the next read.
+ */
+export async function getUnscheduledActivities(
+  tripId: string,
+): Promise<DayWithActivities["activities"]> {
+  const supabase = await createClient();
+
+  const { data, error } = await supabase
+    .from("activities")
+    .select("*")
+    .eq("trip_id", tripId)
+    .is("day_id", null)
+    .order("start_time", { ascending: true, nullsFirst: false })
+    .order("sort_order", { ascending: true });
+
+  if (error) console.error("[data:getUnscheduledActivities]", describeCause(error));
+
+  return data ?? [];
 }
 
 /**

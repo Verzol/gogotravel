@@ -11,28 +11,45 @@ import { actionFailed, parseForm, type FormState } from "@/lib/forms";
 /**
  * Activity mutations (F4 / UC-14 – UC-18).
  *
- * Activities reach their trip only through `day_id`, which is why every action
- * takes an explicit tripId for the role check — see private.day_trip_id() in
- * the migration for how RLS makes the same hop. The tripId is only ever used to
+ * Activities carry their own `trip_id` (day_id is optional — an idea can sit
+ * in the trip-wide pool before it has a day), which is why every action still
+ * takes an explicit tripId for the role check. The tripId is only ever used to
  * decide permission; the writes below address rows by their own id, so a
  * mismatched tripId cannot redirect a write somewhere else.
  */
 
 const STATUSES = ["idea", "maybe", "confirmed"] as const;
 
+/** A wall-clock time, or nothing. Empty inputs post as "" rather than absent. */
+const timeField = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM.")
+  .optional()
+  .or(z.literal(""));
+
+/**
+ * The one combination SQL also refuses (activities_end_needs_start). Checked
+ * here too so it comes back as a field error rather than a 23514 the form
+ * cannot explain.
+ */
+const endNeedsStart = (v: { startTime?: string; endTime?: string }) =>
+  !v.endTime || !!v.startTime;
+const END_NEEDS_START = { message: "Set a start time first.", path: ["endTime"] };
+
 const activityFields = z.object({
   tripId: z.string().min(1),
-  dayId: z.string().min(1),
+  /** Absent means the pool — an idea with no day yet. */
+  dayId: z.string().min(1).optional().or(z.literal("")),
   /** The only required field on an activity (PRD F4). */
   title: z.string().trim().min(1, "Give it a title.").max(120, "Too long."),
-  startTime: z
-    .string()
-    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM.")
-    .optional()
-    .or(z.literal("")),
+  startTime: timeField,
+  /** Nullable on purpose: "19:00 dinner" with no end is a complete answer. */
+  endTime: timeField,
   category: z.enum(CATEGORIES).optional().or(z.literal("")),
   notes: z.string().trim().max(1000).optional(),
 });
+
+const createActivitySchema = activityFields.refine(endNeedsStart, END_NEEDS_START);
 
 /** Empty form fields are absent values, not empty strings, in SQL. */
 function orNull(value: string | undefined) {
@@ -43,29 +60,35 @@ export async function createActivity(
   _prev: FormState,
   formData: FormData,
 ): Promise<FormState> {
-  const parsed = parseForm(activityFields, formData);
+  const parsed = parseForm(createActivitySchema, formData);
   if (!parsed.success) return parsed.state;
 
   const auth = await requireTripRole(parsed.data.tripId, ["owner", "editor"]);
   if (!auth.ok) return auth.state;
 
   const supabase = await createClient();
+  const dayId = orNull(parsed.data.dayId);
 
-  // Append to the end of the day. Two people adding at once can land on the
-  // same sort_order; the timeline stays deterministic because the comparator
-  // falls back to start_time first, and the next drag renumbers the day anyway.
-  const { data: last } = await supabase
+  // Append to the end of the container — the day, or the pool when dayId is
+  // absent. Two people adding at once can land on the same sort_order; the
+  // timeline stays deterministic because the comparator falls back to
+  // start_time first, and the next drag renumbers the container anyway.
+  const lastQuery = supabase
     .from("activities")
     .select("sort_order")
-    .eq("day_id", parsed.data.dayId)
     .order("sort_order", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .limit(1);
+  const { data: last } = await (dayId
+    ? lastQuery.eq("day_id", dayId)
+    : lastQuery.eq("trip_id", parsed.data.tripId).is("day_id", null)
+  ).maybeSingle();
 
   const { error } = await supabase.from("activities").insert({
-    day_id: parsed.data.dayId,
+    day_id: dayId,
+    trip_id: parsed.data.tripId,
     title: parsed.data.title,
     start_time: orNull(parsed.data.startTime),
+    end_time: orNull(parsed.data.endTime),
     category: orNull(parsed.data.category),
     notes: orNull(parsed.data.notes),
     // status defaults to 'idea' in SQL (PRD F4 AC3) — not restated here.
@@ -79,9 +102,9 @@ export async function createActivity(
   return { ok: true, message: `Added ${parsed.data.title}.` };
 }
 
-const updateActivitySchema = activityFields.extend({
-  activityId: z.string().min(1),
-});
+const updateActivitySchema = activityFields
+  .extend({ activityId: z.string().min(1) })
+  .refine(endNeedsStart, END_NEEDS_START);
 
 export async function updateActivity(
   _prev: FormState,
@@ -102,6 +125,7 @@ export async function updateActivity(
     .update({
       title: parsed.data.title,
       start_time: orNull(parsed.data.startTime),
+      end_time: orNull(parsed.data.endTime),
       category: orNull(parsed.data.category),
       notes: orNull(parsed.data.notes),
     })
@@ -166,6 +190,47 @@ export async function setActivityStatus(
   return { ok: true, message: `Marked ${parsed.data.status}.` };
 }
 
+const setTimeSchema = activityRefSchema
+  .extend({ startTime: timeField, endTime: timeField })
+  .refine(endNeedsStart, END_NEEDS_START);
+
+/**
+ * Set or clear when an activity happens.
+ *
+ * Its own action rather than a trip through updateActivity, for the same
+ * reason setActivityStatus is: this is the high-frequency edit in the plan-
+ * then-schedule flow, and posting the title back alongside it would let a
+ * stale form overwrite a rename someone else just made.
+ */
+export async function setActivityTime(
+  _prev: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  const parsed = parseForm(setTimeSchema, formData);
+  if (!parsed.success) return parsed.state;
+
+  const auth = await requireTripRole(parsed.data.tripId, ["owner", "editor"]);
+  if (!auth.ok) return auth.state;
+
+  const supabase = await createClient();
+  const start = orNull(parsed.data.startTime);
+
+  const { error } = await supabase
+    .from("activities")
+    .update({
+      start_time: start,
+      // Clearing the start clears the end with it. SQL refuses an end with no
+      // beginning, and keeping a stale one would strand a time nobody can see.
+      end_time: start ? orNull(parsed.data.endTime) : null,
+    })
+    .eq("id", parsed.data.activityId);
+
+  if (error) return actionFailed("setActivityTime", error);
+
+  revalidatePath(`/trips/${parsed.data.tripId}/timeline`);
+  return { ok: true, message: start ? "Time set." : "Time cleared." };
+}
+
 /**
  * Drag and drop target (UC-18).
  *
@@ -180,14 +245,15 @@ export async function setActivityStatus(
 const moveFields = z.object({
   tripId: z.string().min(1),
   activityId: z.string().min(1),
-  toDayId: z.string().min(1),
+  /** null moves the card into the pool — no day yet. */
+  toDayId: z.string().min(1).nullable(),
   toIndex: z.number().int().min(0),
 });
 
 export async function moveActivity(input: {
   tripId: string;
   activityId: string;
-  toDayId: string;
+  toDayId: string | null;
   toIndex: number;
 }): Promise<FormState> {
   const parsed = moveFields.safeParse(input);

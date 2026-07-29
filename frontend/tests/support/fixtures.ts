@@ -20,6 +20,11 @@ export function rail(page: Page, index: number) {
   return page.locator('section[aria-labelledby^="day-"]').nth(index);
 }
 
+/** The trip-wide pool of ideas that have no day yet. */
+export function pool(page: Page) {
+  return page.locator('section[aria-labelledby="unscheduled-pool"]');
+}
+
 export const TICKET = '[data-testid="activity-ticket"]';
 
 /**
@@ -55,6 +60,31 @@ export async function addActivity(page: Page, dayIndex: number, title: string) {
   await expect(day.getByText(title)).toBeVisible();
 }
 
+/** Add an activity to the nth day with a clock time, so it lands on the rail. */
+export async function addTimedActivity(
+  page: Page,
+  dayIndex: number,
+  title: string,
+  start: string,
+  end?: string,
+) {
+  const day = rail(page, dayIndex);
+  await day.getByRole("button", { name: /Add (the first thing|to this day)/ }).click();
+  await page.getByLabel("Title").fill(title);
+  await page.getByLabel("Starts").fill(start);
+  if (end) await page.getByLabel("Ends").fill(end);
+  await page.getByRole("button", { name: "Add activity" }).click();
+  await expect(day.getByText(title)).toBeVisible();
+}
+
+/** Add an idea to the pool — no day, so it has nowhere on a rail to go. */
+export async function addIdea(page: Page, title: string) {
+  await page.getByRole("button", { name: "Add idea" }).click();
+  await page.getByLabel("Title").fill(title);
+  await page.getByRole("button", { name: "Add activity" }).click();
+  await expect(pool(page).getByText(title)).toBeVisible();
+}
+
 /** Best-effort cleanup so a rerun does not pile up identical trips. */
 export async function deleteTrip(page: Page, tripId: string, name: string): Promise<void> {
   try {
@@ -83,12 +113,11 @@ export async function deleteTrip(page: Page, tripId: string, name: string): Prom
  * Returns a context signed in as that account, already on the trip. The caller
  * closes it.
  */
-export async function joinAs(
-  browser: Browser,
+export async function createInviteLink(
   ownerPage: Page,
   tripId: string,
   role: "editor" | "viewer",
-): Promise<{ context: BrowserContext; page: Page }> {
+): Promise<string> {
   await ownerPage.goto(`/trips/${tripId}/members`);
   await ownerPage.getByLabel("Role").selectOption(role);
   await ownerPage.getByRole("button", { name: "Create link" }).click();
@@ -97,7 +126,16 @@ export async function joinAs(
   // link first is not guaranteed — match on the token shape instead.
   const link = ownerPage.getByText(/^\/join\/[0-9a-f-]{36}$/).last();
   await expect(link).toBeVisible();
-  const token = (await link.innerText()).replace("/join/", "").trim();
+  return (await link.innerText()).replace("/join/", "").trim();
+}
+
+export async function joinAs(
+  browser: Browser,
+  ownerPage: Page,
+  tripId: string,
+  role: "editor" | "viewer",
+): Promise<{ context: BrowserContext; page: Page }> {
+  const token = await createInviteLink(ownerPage, tripId, role);
 
   const context = await browser.newContext({ storageState: STORAGE_STATE.viewer });
   const page = await context.newPage();

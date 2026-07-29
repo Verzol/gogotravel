@@ -9,7 +9,7 @@
 | **Version**  | 0.2                |
 | **Related**  | 03-Architecture.md |
 
-> **What this doc is:** how to get Supabase running, how schema stays in sync, and what to run day to day. Not a design doc — see `03-Architecture.md` for *why* Supabase and the data model, and its §12 for which tables each use case touches.
+> **What this doc is:** how to get Supabase running, how schema stays in sync, and what to run day to day. Not a design doc — see `03-Architecture.md` for *why* Supabase and the data model, and its §10 for which tables each use case touches.
 
 ### Where things run
 
@@ -22,7 +22,7 @@ flowchart LR
     Cloud -->|"gen types"| Types["frontend/types/database.ts"]
 ```
 
-**Phase 1 status:** the schema, RLS and the `join_trip_by_invite` RPC are already in `supabase/migrations/20260727094000_phase1_spine.sql`. The frontend has no Supabase client yet — step 1 of Architecture §13 is to add `@supabase/supabase-js` and `@supabase/ssr` and create `lib/supabase/`. Commit `frontend/types/database.ts`; it is currently untracked.
+**Phase 1 status:** the spine (schema, RLS, `join_trip_by_invite`) landed in `supabase/migrations/20260727094000_phase1_spine.sql`, and ten migrations have followed it — through `20260729160000`. The frontend is fully wired: `lib/supabase/` holds the only clients, and every write goes through `app/actions/` (Architecture §5.0). Run `supabase migration list --linked` rather than trusting this paragraph; `03-Architecture.md` §11 keeps the structural inventory.
 
 ---
 
