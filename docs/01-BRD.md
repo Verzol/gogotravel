@@ -169,8 +169,17 @@ flowchart LR
 | UC-29 | Publish / unpublish the share link | Organizer | F8 | 4 |
 | UC-30 | View a public trip page | Guest | F8 | 4 |
 | UC-31 | See others' edits live | Member | F9 | 4 |
+| UC-32 | Add something the trip needs bought or prepared | Editor+ | F10 | 2 |
+| UC-33 | Claim or assign a prep item | Member | F10 | 2 |
+| UC-34 | Tick a prep item off, optionally logging what it cost | Editor+ | F10 | 2 |
+| UC-35 | Label myself with what I am looking after | Member | F11 | 1 |
+| UC-36 | See a trip at a glance: countdown, who is coming, how full it is | Member | F12 | 2 |
+| UC-37 | See what changed on a trip since I last looked | Member | F12 | 2 |
+| UC-38 | See my trips ordered by what needs me | Member | F12 | 2 |
 
 "Editor+" means organizer or editor. Phases match Architecture §8. **Phase 1 = UC-03 to UC-18**, on top of UC-01/02 from Phase 0.
+
+UC-32 to UC-38 came out of brainstorms on 2026-07-29 and are **proposed, not committed** — they are written down so the shape survives, not because the design is settled. Expect the field lists and the phasing to move.
 
 ### 6.2 Accounts — UC-01, UC-02
 
@@ -313,6 +322,29 @@ Settlement: Ben pays Ana 33.33, Chi pays Ana 33.33.
 | **UC-30** View a public trip page | Guest | Trip is public, I have the link | 1. Open it 2. Read-only mobile view: days, activities, places, budget only if enabled | Unpublished or wrong slug: "this trip isn't shared". Member emails never exposed | Anyone understands the trip fast |
 | **UC-31** See others' edits live | Member | Two members have it open | 1. A edits 2. B updates within seconds without refreshing | Connection drops: view still refreshes on navigation, no data lost | Planning feels collaborative |
 
+### 6.10 Prep list and member labels — UC-32 to UC-35 *(proposed, 2026-07-29)*
+
+| UC | Actor | Precondition | Main flow | Alternates and errors | Result |
+|---|---|---|---|---|---|
+| **UC-32** Add a prep item | Editor+ | I am on the trip | 1. Open the timeline 2. Add to "Cần chuẩn bị" with a title 3. Optionally give it an estimated cost and attach it to an activity | Title required, everything else optional. A viewer sees the list but cannot add | The group can see what still has to happen before departure |
+| **UC-33** Claim or assign an item | Member | An item exists | 1. Tap "Nhận việc này" on an unclaimed item, or the organizer assigns someone | An item may stay unclaimed indefinitely — that is the signal, not an error | Nobody assumes someone else is handling it |
+| **UC-34** Tick an item off | Editor+ | An item exists | 1. Tick it 2. If it had an estimated cost, offer to log the real amount as an expense (Phase 2) | Ticking never creates an expense on its own: the real price differs from the estimate, and someone has to say who paid | The list shrinks; money reaches the budget only when a human confirms it |
+| **UC-35** Label myself | Member | I am on the trip | 1. Open Members 2. Add free-text labels to my own row — "Food", "Đặt xe" | The organizer can label anyone. Labels are decoration: they grant nothing and restrict nothing | Everyone knows who is looking after what without asking |
+
+### 6.11 Overview — UC-36 to UC-38 *(proposed, 2026-07-29)*
+
+The problem being solved is stated plainly because it is easy to lose: **a timeline is a list of intentions, and it only changes when somebody edits it.** Open the app today and next week and it looks identical. There is no sense of time passing, of other people being present, or of progress. Overview exists to carry exactly the things the other views structurally cannot.
+
+| UC | Actor | Precondition | Main flow | Alternates and errors | Result |
+|---|---|---|---|---|---|
+| **UC-36** See a trip at a glance | Member | I am on the trip | 1. Open the trip 2. Land on Overview: days until departure, who is coming, how many days have anything planned, how much is still `idea` | A trip with no dates shows no countdown, not a broken one. A trip of one shows progress without the social half | I know where we stand without reading the whole timeline |
+| **UC-37** See what changed | Member | The trip has history | 1. Read the recent list on Overview: who added what, who joined, when | Derived from `created_at`/`created_by`, so it shows additions and joins but **not** deletions or status changes — an honest partial list, not a claim of a full audit | The trip feels inhabited rather than static |
+| **UC-38** See what needs me | Member | I have trips | 1. Open the dashboard 2. The nearest trip is the loud one, with a countdown and anything waiting on me 3. Past trips fold away | With no upcoming trip the dashboard stays as it is today | I open the app and immediately know what to do |
+
+**A gap this design has already hit.** `trip_members.attendance` is `NOT NULL DEFAULT 'going'`, so *"hasn't answered yet"* does not exist — everyone counts as going the moment they join. That is the single strongest nudge Overview could carry ("1 person hasn't replied") and it is currently unrepresentable. Making it real means a nullable attendance or a fourth state, plus deciding what an unanswered member counts as in an expense split (F6). Not a blocker for the rest of Overview, but do not design the screen around a number that cannot be computed.
+
+**These four are a sketch.** UC-32 to UC-34 belong with Phase 2 because the payoff is the bridge into the budget; UC-35 is small enough to land in Phase 1 whenever Members is next touched. The one thing to hold on to: **UC-35 labels are not roles.** Permissions stay owner/editor/viewer, and the UI must keep the two visually apart or someone will hand out "Planner" thinking it grants edit rights.
+
 ---
 
 ## 7. Success Metrics
@@ -370,6 +402,9 @@ Measured with plain SQL over our own tables. No analytics tool in v1.
 | BR7 | Members can express preferences on activities | F7 | UC-27, UC-28 |
 | BR8 | A trip can be shared as a clean read-only view | F8 | UC-29, UC-30 |
 | BR9 | Members see each other's changes without refreshing | F9 | UC-31 |
+| BR10 | A group can track what still needs buying or preparing, and who has it | F10 | UC-32 to UC-34 |
+| BR11 | Members can say what they are looking after, without it changing what they may do | F11 | UC-35 |
+| BR12 | A trip shows life — time, people and change — not just the plan | F12 | UC-36 to UC-38 |
 
 ---
 

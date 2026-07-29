@@ -3,6 +3,8 @@ Collaborative Group Trip Planner
 
 See `docs/` for project documentation, starting with `docs/03-Architecture.md` for how the pieces fit together. `CLAUDE.md` has the day-to-day commands.
 
+**New to the project?** `docs/07-Handoff-Guide.md` is the one to read first — what Phase 1 actually contains, what access you need from the owner, and which four traps have already cost someone a debugging session.
+
 ## Getting started
 
 **1. Get access.** You'll need:

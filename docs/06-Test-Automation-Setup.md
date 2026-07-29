@@ -151,15 +151,36 @@ Check the setting rather than assuming it: `GET {SUPABASE_URL}/auth/v1/settings`
 
 ### Step 5 — Turn on the MCP server
 
-`.mcp.json` is already committed. It runs `uvx mcp-google-sheets@latest`, so it needs [uv](https://docs.astral.sh/uv/) on your PATH (`uv --version`; already present on this machine).
+`.mcp.json` is already committed. It runs `uvx mcp-google-sheets`, so it needs [uv](https://docs.astral.sh/uv/) on your PATH (`uv --version`; already present on this machine).
 
-Point it at the key by exporting the same variable your shell can see, or let it fall back to the default path in `.mcp.json`:
+**The version is pinned on purpose** (`--with "mcp<2" mcp-google-sheets@0.6.3`). It used to say `@latest`, which broke on 2026-07-29: `mcp` 2.0.0 dropped `mcp.server.fastmcp`, and `mcp-google-sheets` 0.6.3 still imports it, so every start crashed with `ModuleNotFoundError: No module named 'mcp.server.fastmcp'` and `/mcp` showed only `Failed to reconnect to google-sheets: -32000`. Because `@latest` re-resolves on every launch, a server that worked yesterday can break with no local change. Lift the pin only after checking upstream has moved to the 2.x API.
+
+The key path defaults to `secrets/gogotravel-testing-503802-327ca468f171.json`, relative to the repo root, so no shell setup is needed. To point it somewhere else, export the variable in the shell **before** launching Claude Code — it is read from that process's environment, not from `frontend/.env.local`:
 
 ```powershell
 $env:GOOGLE_SERVICE_ACCOUNT_KEY_FILE = "D:\gogotravel\secrets\gogotravel-sa-key.json"
 ```
 
 Restart Claude Code, then run `/mcp` and approve the `google-sheets` server. After that you can ask for things like *"mark TC-B09 as failed, the two new days landed at the start instead of the end"* and it will find the row and write it.
+
+### The second sheet — Scope
+
+There are two linked spreadsheets, and only one of them is written by the test run:
+
+| Sheet                | Env var                  | Written by                                       |
+| -------------------- | ------------------------ | ------------------------------------------------ |
+| `05-Test-Plan`     | `GOOGLE_SHEETS_ID`     | `sheets-reporter.ts`, after every Playwright run |
+| `GoGoTravel - Scope` | `GOOGLE_SCOPE_SHEET_ID` | `node scripts/sync-scope-sheet.mjs`, by hand   |
+
+`python scripts/clean-test-trips.py` deletes fixture trips left behind by failed runs. `deleteTrip` in the fixtures is deliberately best-effort — cleanup must never turn a green test red — so every run that dies mid-spec leaks a trip, and after a few red runs the owner account's dashboard is mostly rubble. It signs in as the three E2E accounts and deletes only names listed in its `FIXTURE_NAMES`; anything else is reported and left alone. `--dry-run` lists without touching, `--yes` skips the prompt. Keep `FIXTURE_NAMES` in step with the specs, or a new fixture name becomes a leak nobody notices.
+
+`node scripts/format-test-sheet.mjs` restyles the Test Plan sheet — dark header, frozen row, colored Result chips, zebra banding grouped by Suite, auto-fitted row heights. It is formatting only and never touches a value, since the reporter owns those. Run it after adding rows by hand; the reporter does not reformat. Because banding groups *contiguous* runs of the Suite column, new rows belong next to their suite — a TC-C row appended below suite F bands as a second, separate C block.
+
+The Scope sheet mirrors `docs/GoGoTravel-Scope.csv` exactly — the script clears the tab and rewrites it, formatting included, so editing the sheet by hand only survives until the next sync. Change the CSV, then run the script.
+
+**The CSV needs a title row above the header.** `sync-scope-sheet.mjs` destructures `const [, header, ...dataRows]`, so line 1 is discarded as a title and line 2 must be `Phase,Module,Feature,…`. Without it the whole sheet shifts up a row and the first feature ends up styled as the header.
+
+**Column positions live in one place.** The script keys everything — chip colors, wrapped columns, widths — off the `COL` map at the top rather than raw indices. Adding `Phase` as column 0 (2026-07-29) shifted Status and Priority one to the right, and hardcoded numbers would have painted the colored chips onto the wrong columns with no error. Zebra banding groups contiguous runs of `Phase`, so a row belongs beside its phase; `forwardFill` blanks repeated Phase/Module/Feature cells for readability, which is why the CSV repeats them and the sheet does not.
 
 ### Step 6 — GitHub secrets
 

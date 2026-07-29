@@ -1,0 +1,332 @@
+# 07. Handoff guide
+
+Written 2026-07-29, for the developer picking GoGoTravel up after Phase 1 and
+for the project owner handing it over.
+
+Phase 1 is the trip spine: accounts, trips, members, timeline, overview. It is
+built and it runs. Phases 2 to 4 (money, map, group decisions) have no schema
+and no code. The `expenses`, `places`, `votes` and `comments` tables do not
+exist, and `/budget` and `/map` are Coming Soon placeholders. That is where the
+work starts, not something that got missed.
+
+`docs/GoGoTravel-Scope.csv` holds the scope by phase and is mirrored into the
+Scope Google Sheet. It answers "what is in Phase 1" row by row.
+
+---
+
+## 1. Is Phase 1 closed?
+
+The code is. The repository is not, yet. Verified 2026-07-29:
+
+| Check | Result |
+| --- | --- |
+| `npm run build` | passes (Next.js 16.2.12, TypeScript clean) |
+| `npm run lint` | 0 errors, 2 warnings (unused `_role` and `_balances`, both deliberate placeholders) |
+| `supabase migration list --linked` | all 11 Phase 1 migrations applied on the cloud project |
+| Playwright suite | see §1.2 |
+
+### 1.1 The one thing blocking the handoff
+
+About 50 files are uncommitted, and three of them are migrations. Everything
+built on 2026-07-28 and 07-29 exists only on the owner's disk: the Overview
+page, the dashboard rework, the unscheduled pool, activity times, the edit and
+delete dialogs, the pointer-cursor fix, the docs updates, and all of
+`frontend/scripts/`.
+
+The three untracked migrations are the dangerous part:
+
+```
+supabase/migrations/20260729090000_activities_unscheduled_pool.sql
+supabase/migrations/20260729140000_activity_end_time.sql
+supabase/migrations/20260729160000_drop_day_trip_id.sql
+```
+
+All three are already applied to the cloud database. A fresh clone today
+therefore gives you a `supabase/migrations/` directory that does not describe
+the database you are connected to: `activities.day_id` is nullable in the cloud
+and NOT NULL in the repo's history, and `end_time` exists in one and not the
+other. Nothing errors. The schema simply lies. Commit and push before anyone
+clones.
+
+`origin/main` already contains everything through PR #2, and the local branch
+`phase1-build-and-test-infra` is fully merged and adds nothing, so this is one
+commit and one PR away from done rather than a merge problem.
+
+### 1.2 Test suite
+
+The suite is Playwright end to end only. There is no unit runner. The full run
+on 2026-07-29 was 73 of 118 passing, 0 failing, 45 skipped. The remainder are
+not failures:
+
+- Blocked on purpose: `test.fixme` rows for features that do not exist yet. A
+  Stub row must never be made green (`docs/05-Test-Plan.md` §12).
+- Skipped for want of fixture ids: six suite-E rows (TC-E04/E05/E06/E07/E14/E17)
+  need `E2E_TRIP_ID`, `E2E_DAY_ID` and `E2E_VIEWER_MEMBER_ROW_ID`. Setting those
+  four values takes the suite to roughly 79 of 118 without writing any code, and
+  it is deliberately left undone (§2).
+
+That run also caught a flake worth knowing about, because the same shape will
+come back. TC-B21 asserted `expect(hero).not.toContainText("Already home")`.
+The negated form waits for the hero to exist and fails when none does, and "no
+hero at all" is legitimate on an account holding only past trips, which happens
+whenever the other specs' fixtures are between create and delete. It now reads
+`expect(hero.filter({ hasText })).toHaveCount(0)`, which is what the row
+actually claims. On a shared test account, `not.toX` against a locator that may
+be absent tests timing rather than behaviour.
+
+### 1.3 Known gaps inside Phase 1
+
+Read these before assuming you have found a bug. All four are recorded in the
+Scope sheet with the same wording.
+
+1. Invite link expiry is built but not wired. `createInvite()` accepts
+   `expiresInDays`, but `invite-panel.tsx` renders no control for it, so an
+   expiring link cannot be made through the UI. TC-D05 and TC-D08 stay Blocked
+   because of it. Roughly 30 minutes of work, mostly UI.
+2. Clearing an activity time is built but not wired. The control exists in
+   `activity-time-chip.tsx`; TC-C21 is still a `test.fixme`.
+3. "Hasn't answered yet" is not representable. `trip_members.attendance` is
+   `NOT NULL DEFAULT 'going'`, so everyone counts as going the moment they join,
+   and Overview therefore ships with no "waiting on N people" nudge. Fixing it
+   means either a nullable attendance or a fourth state, plus a decision about
+   how Phase 2 expense splits should treat an unanswered member. Settle that
+   question before changing the column.
+4. The not-found boundary defect. `getTripContext()` runs in
+   `app/trips/[tripId]/layout.tsx`, and `notFound()` thrown from a *layout*
+   bubbles past the sibling `not-found.tsx` to the framework's bare 404. Thrown
+   from a *page* it renders normally, which TC-B16 proves. Nothing leaks, since
+   an unknown trip and a trip you were removed from both 404 and stay
+   indistinguishable, but the friendly explanation is lost. The fix is to move
+   the membership check out of the layout.
+
+---
+
+## 2. What the owner provides
+
+These access grants were all given as of 2026-07-29, listed so nothing goes
+missing quietly:
+
+- GitHub write access to `Verzol/gogotravel`.
+- Supabase project member invite (Project Settings, then Team).
+- `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` (Project
+  Settings, then API). Both are browser-safe, since RLS still applies.
+- The Google service-account key file and the two spreadsheet IDs.
+- Both Google Sheets shared with the service account's `client_email` as Editor.
+
+Two things are still owed, and one is withheld on purpose:
+
+- Push the uncommitted work (§1.1). Nothing else can start until the repo
+  matches the database.
+- Read the four suite-E fixture ids (§1.2) out of the Supabase table editor.
+  Not blocking, but six specs skip without them.
+- The `service_role` key is never shared. It bypasses RLS entirely and belongs
+  nowhere in this repo, in any environment, for any reason.
+
+One decision has already been made: the new developer works against the shared
+cloud project rather than their own. Standing up a second Supabase project from
+`supabase/migrations/` is cleaner in theory, but Phase 2 is expense schema that
+has to land on the shared database anyway, and two divergent projects would be a
+merge problem nobody needs at this size. The cost is real but small, in that
+both people's Playwright runs write to the same tables.
+`python scripts/clean-test-trips.py` exists for exactly that and is safe to
+re-run.
+
+---
+
+## 3. Environment setup
+
+### 3.1 Tooling
+
+| Tool | Version | Needed for | Note |
+| --- | --- | --- | --- |
+| Node | 24 | everything | `sync-scope-sheet.mjs` and `format-test-sheet.mjs` call `process.loadEnvFile()`, which needs Node 20.12 or later. CI pins 24. |
+| npm | ships with Node | | Run every `npm` and `next` command from `frontend/`. There is no root `package.json`. |
+| Supabase CLI | 2.x | migrations, `npm run gen:types` | Run every `supabase` command from `supabase/`. |
+| Python | 3.x | `scripts/seed-test-accounts.py`, `scripts/clean-test-trips.py` | Standard library only (`urllib`, `json`). Nothing to `pip install`. |
+| Playwright browsers | | the test suite | `npx playwright install chromium`, chromium only. The `mobile-390` project deliberately forces `browserName: "chromium"` because the iPhone 14 descriptor defaults to webkit, which is not installed. |
+
+### 3.2 `frontend/.env.local`
+
+One file, `.env.local`, inside `frontend/` rather than at the repo root. Copy
+`.env.example` to it and fill it in. Everything below is read from that file;
+nothing reads a shell environment variable locally.
+
+| Variable | Required? | Source | What breaks without it |
+| --- | --- | --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | yes | Supabase, Settings, API | The app does not run at all |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | yes | same page | Same |
+| `E2E_OWNER_EMAIL` / `_PASSWORD` | for tests | `seed-test-accounts.py` | Most browser specs skip |
+| `E2E_EDITOR_EMAIL` / `_PASSWORD` | for tests | same | TC-A12 and the role specs skip |
+| `E2E_VIEWER_EMAIL` / `_PASSWORD` | for tests | same | Every role-pass spec skips |
+| `E2E_TRIP_ID`, `E2E_DAY_ID`, `E2E_OWNER_USER_ID`, `E2E_VIEWER_MEMBER_ROW_ID` | optional | Supabase table editor | Six suite-E rows skip (§1.2) |
+| `GOOGLE_SHEETS_ID` | optional | the Test Plan sheet's URL | Test results are not written back; the run still passes |
+| `GOOGLE_SCOPE_SHEET_ID` | optional | the Scope sheet's URL | `sync-scope-sheet.mjs` refuses to run |
+| `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` | optional | path to the shared key JSON, e.g. `../secrets/gogotravel-sa-key.json` | Both Sheets scripts refuse to run |
+
+A missing optional value always produces a skip with a printed warning, never a
+failure. That is deliberate: someone working on the app should not have to care
+about the spreadsheets.
+
+The key file itself goes in `secrets/` at the repo root, which `.gitignore`
+already covers along with `*-sa-key.json`, `*-service-account.json` and
+`gcp-*.json`. Treat the file as a password, because anything shared with that
+service account is readable by whoever holds it.
+
+### 3.3 Google Sheets
+
+There are two spreadsheets, and different things write them:
+
+| Sheet | Env var | Written by | When |
+| --- | --- | --- | --- |
+| Test Plan (`docs/05-Test-Plan.md`) | `GOOGLE_SHEETS_ID` | `tests/reporters/sheets-reporter.ts` | automatically, after every Playwright run |
+| Scope (`docs/GoGoTravel-Scope.csv`) | `GOOGLE_SCOPE_SHEET_ID` | `node scripts/sync-scope-sheet.mjs` | by hand, after editing the CSV |
+
+Both authenticate the same way: the `google-auth-library` npm package reads the
+service-account JSON at `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` and signs a JWT. A
+service account has no Drive storage of its own, so it cannot create a
+spreadsheet and can only write to one a human created and shared with its
+`client_email` as Editor. That sharing is already done for both sheets.
+
+The Scope sheet is a mirror rather than a source. The script clears the tab and
+rewrites it, formatting included, so editing the sheet by hand survives exactly
+until the next sync. Change `docs/GoGoTravel-Scope.csv`, then run the script.
+The Test Plan sheet works the other way round: the reporter merges cell by cell
+and protects manual "Actual Result" notes.
+
+On CI the credential arrives differently. `GOOGLE_SERVICE_ACCOUNT_JSON` holds
+the base64 of the whole key file, because base64 survives GitHub secret storage
+and shell quoting where raw JSON with an embedded private key reliably does not.
+Locally, use the file path. Only CI uses the base64 form.
+
+### 3.4 If you are not using Claude Code
+
+The owner built this project with Claude Code, which leaves two artifacts in the
+repo. Neither is required to run, build, test or deploy anything.
+
+`.mcp.json` wires up a Google Sheets MCP server (`uvx`, plus a Python package
+`mcp-google-sheets` pinned to `0.6.3` with `mcp<2`). It exists only so an AI
+agent can read and edit the sheets conversationally, and it has nothing to do
+with the test writeback. Without Claude Code, ignore the file entirely: you do
+not need `uv` or `uvx`, and you do not need that Python package. The
+`SERVICE_ACCOUNT_PATH` and `DRIVE_FOLDER_ID` variables inside it are read by the
+MCP server alone, and the project's own scripts never look at them.
+
+`CLAUDE.md` is addressed to an AI agent, but it is the honest operations notes
+for this repo: the import boundary, why RLS is a backstop, the `signOut()` trap,
+the worker cap. Read it as documentation whatever editor you use. If you work in
+Cursor or Copilot, copying it to the filename your tool expects works fine; just
+keep one of them the real file so the two do not drift apart.
+
+Everything that actually touches Google Sheets, meaning the reporter, the Scope
+sync and the formatter, is plain Node using `google-auth-library`, a normal
+devDependency in `frontend/package.json`. Same credential, same behaviour, no AI
+tooling involved. So the sheets work identically without Claude; only
+`.mcp.json` goes inert.
+
+One warning if you ever do wire that MCP server up: `mcp-google-sheets@latest`
+is broken against `mcp` 2.0.0, which removed `mcp.server.fastmcp`. The pin in
+`.mcp.json` is not decoration.
+
+---
+
+## 4. What the new developer does
+
+### Day 1: get it running (30 to 45 minutes)
+
+1. Read this file, then `CLAUDE.md`, then `docs/03-Architecture.md` §5.0 on why
+   authorization is server-first with RLS as a backstop. Skip the BRD and PRD
+   until you need to know why a feature exists.
+2. Install the tooling in §3.1.
+3. `cd frontend && npm install && cp .env.example .env.local`, fill in the two
+   required values from §3.2, then `npm run dev`.
+4. From `supabase/`, run `supabase migration list --linked`. Every local
+   migration must have a remote counterpart. If one does not, stop and ask. Do
+   not `db push` a cloud project you have just met.
+5. Sign up through the UI and make a trip. Supabase cloud requires email
+   confirmation despite what `config.toml` says, and it rate-limits confirmation
+   emails to roughly two per hour, so budget for that.
+
+### Day 1: prove the environment, not the app
+
+Run the suite once before changing anything, so that a later failure is
+attributable:
+
+```bash
+cd frontend
+npx playwright install chromium
+npm run test:e2e:api    # suite E only, fast, no browser
+npm run test:e2e        # everything
+```
+
+Without test accounts in `.env.local`, account-dependent specs skip rather than
+fail, which is correct behaviour and not a broken setup. To get your own
+accounts, run `python ../scripts/seed-test-accounts.py` with `E2E_SEED_ALIAS`
+set to your own Gmail local part. Seed at most two accounts per hour, because of
+the email rate limit again; the script is re-runnable and fills in only what is
+missing.
+
+### Then, the work in the order it is worth doing
+
+1. Fixture ids and the two built-but-not-wired controls. Half a day, and it
+   takes the suite from 73 to about 82 without designing anything. It also
+   walks you through the invite panel and the timeline, which is the fastest way
+   to learn the codebase.
+2. The not-found defect (§1.3, item 4). Small and self-contained, and it touches
+   the trip layout, which you need to understand anyway.
+3. Phase 2, Budget and Settlement. The real work. Start with
+   `docs/03-Architecture.md` §6.3, which has the algorithm: balance = paid −
+   owed shares, then greedy minimal-transaction settlement.
+   `frontend/lib/settlement.ts` is stubbed and unused, and that stub is where
+   the `_balances` lint warning comes from.
+
+### The five rules that will bite you
+
+These are not style preferences. Each one has already cost a debugging session,
+and all five are covered in more detail in `CLAUDE.md`.
+
+1. Only `lib/supabase/`, `lib/data/`, `lib/auth/`, `app/actions/` and `proxy.ts`
+   may import the Supabase client, and a lint rule enforces it. Writes go in
+   server actions, never client-side fetches.
+2. Product rules go in the server action. RLS answers one blunt question, "is
+   the caller a member of this trip?". When you add a table, add RLS in the same
+   migration, keep it blunt, and put the nuance in the action.
+3. `supabase.auth.signOut()` is global. It revokes every refresh token the
+   account holds, so a sign-out spec kills every parallel session for that
+   account, and the victims fail as blank pages rather than as auth errors. If
+   browser specs fail in clusters but pass alone, suspect this before the
+   selectors.
+4. `browser.newContext()` inherits `storageState` from the enclosing
+   `test.use()`. A spec that needs a signed-out visitor must say
+   `{ storageState: { cookies: [], origins: [] } }` explicitly, or it silently
+   runs as the signed-in user.
+5. Workers are capped at 3 locally and 2 on CI. Every browser row builds a real
+   trip against the cloud, and `proxy.ts` verifies the JWT over the network on
+   every request. Raising the cap queues the dev server until assertions time
+   out, which looks exactly like rule 3. Check the worker count first, since it
+   is the cheaper explanation.
+
+### What not to build
+
+F10 (prep list, `trip_tasks`) and F11 (member labels, `trip_members.labels`) in
+`docs/02-PRD.md` are written up as proposed, from a brainstorm on 2026-07-29.
+They are arguments that have been recorded rather than specs to implement, and
+neither table exists. That is why they sit at the bottom of the Scope sheet
+under `Proposed`. Confirm with the owner before starting either.
+
+---
+
+## 5. Definition of done for a Phase 2 slice
+
+So that "finished" means the same thing to both sides:
+
+- Migration written and applied, with `supabase migration list --linked`
+  agreeing, and RLS policies in the same migration.
+- Rows added to `docs/GoGoTravel-Scope.csv` with a Phase, then
+  `node scripts/sync-scope-sheet.mjs` run from `frontend/` to push them.
+- Playwright specs written, each titled with its `TC-` id, and the matching rows
+  added to `docs/05-Test-Plan.md`. A feature that does not exist yet gets a
+  `test.fixme` placeholder rather than no spec at all, because an absent spec
+  reports as "Not Run" and is indistinguishable from "nobody tried".
+- `npm run build` and `npm run lint` clean.
+- If the CSV or a doc changed, say so in the PR body. The docs are this
+  project's memory rather than a formality.

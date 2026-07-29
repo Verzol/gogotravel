@@ -6,11 +6,13 @@
 | **Document** | Product Requirements Document |
 | **Product** | GoGoTravel |
 | **Version** | 0.5 |
-| **Last updated** | 2026-07-27 |
+| **Last updated** | 2026-07-29 |
 | **Status** | Approved for build — Phase 1 in progress |
-| **Related** | 01-BRD.md (UC-01 to UC-31) · 03-Architecture.md |
+| **Related** | 01-BRD.md (UC-01 to UC-38) · 03-Architecture.md |
 
-Every feature with acceptance criteria, traced to business requirements (BR1–BR9) and use cases (UC-01–UC-31).
+Every feature with acceptance criteria, traced to business requirements (BR1–BR12) and use cases (UC-01–UC-38).
+
+F1–F9 are approved. **F12 was built on 2026-07-29** and is no longer a proposal. **F10 and F11 remain proposed**, written up the same day from a brainstorm and not committed to a phase plan — they are here so the reasoning survives, and their fields and phasing should be expected to move.
 
 **Phase 1 scope: F2, F3, F4 (UC-03 to UC-18)**, on top of F1 from Phase 0. Everything else is later.
 
@@ -73,6 +75,8 @@ flowchart LR
 3. Guests see a sanitized projection: never member emails, and budget only if the organizer opted in.
 
 "Organizer" is the product name for the system role `owner`. Every trip has exactly one.
+
+**These three are the only permission axis, and F11 does not add a fourth.** The proposed member labels ("Food", "Đặt xe") are decoration that says who is looking after what; they grant nothing and restrict nothing. If a future request needs a label to control access, that is a change to this table, not a label.
 
 ---
 
@@ -296,6 +300,100 @@ flowchart LR
 | AC2 | No manual refresh is required | UC-31 |
 | AC3 | If the connection drops, no data is lost; the view reconciles on next load | UC-31 |
 
+### F10 — Prep List *(proposed 2026-07-29, not committed)*
+
+| | |
+|---|---|
+| Requirement / Use cases | BR10 · UC-32 to UC-34 |
+| Phase / Priority | 2 · Should |
+| User story | As a member, I want a shared list of what still has to be bought or prepared so nobody assumes someone else is doing it. |
+| Description | A checklist of things the trip needs before or during it — buy sunscreen, book a table, bring the speaker. Each item can be claimed by a member and can carry an estimated cost. Lives on the timeline beneath the day rails, alongside the unscheduled pool. |
+
+**Why this is not part of F6.** The budget answers `balance = paid − owed` over money that has already moved. A prep item is the opposite: nobody has paid, the amount is a guess, and the only certainty is who is responsible. Filing one as an expense means an expense with no payer, which breaks the balance, or an `is_planned` flag that every calculation then has to filter out — the flag being the tell that two concepts are sharing a table. And roughly half of these items involve no money at all (bring the speaker, book a table), so a money-shaped home leaves their amount column empty forever.
+
+**Why this is not an Activity.** Ideas in the unscheduled pool get *scheduled* — they climb onto a day. Prep items get *done*; they never climb anywhere. They sit next to each other precisely so the difference is visible, and prep items carry no drag grip, which teaches the distinction without a line of help text. There is deliberately no convert-to-activity control: "book a table" and "dinner at X" sound alike but are different things, and the button would only start arguments about where to type.
+
+| Field | Required | Notes |
+|---|---|---|
+| Title | yes | The only required field |
+| Assignee | no | Null means unclaimed — the whole point of the list is that this is visible |
+| Estimated cost | no | Plain number; the trip has a single currency, so no currency field |
+| Activity | no | Null means it is a trip-wide chore; set means it serves one activity |
+| Done | auto | Unticked on creation |
+
+| AC | Criterion | UC |
+|---|---|---|
+| AC1 | An editor can add an item with a title, plus optional assignee, estimated cost and activity | UC-32 |
+| AC2 | The list shows a done/total count, and unclaimed items are visibly unclaimed | UC-33 |
+| AC3 | Any member can claim an unclaimed item in one tap; the organizer can assign anyone | UC-33 |
+| AC4 | Ticking an item off never creates an expense by itself; it offers to, and a human confirms the real amount and payer | UC-34 |
+| AC5 | Viewers see the list read-only, with server-side rejection if they try to write | UC-32 |
+| AC6 | Items are not draggable and cannot be converted into activities | UC-32 |
+
+### F11 — Member Labels *(proposed 2026-07-29, not committed)*
+
+| | |
+|---|---|
+| Requirement / Use cases | BR11 · UC-35 |
+| Phase / Priority | 1 · Could |
+| User story | As a member, I want to say what I am looking after so the group knows who to ask without a round of messages. |
+| Description | Free-text labels on a member — "Food", "Đặt xe", "Team Building Planner". Optional; a trip where nobody adds one looks exactly as it does today. |
+
+**Labels are not roles.** This is the entire risk in the feature. Discord-style roles are permission sets; these are decoration. Letting users define permissions would mean every server action moving from "compare against three constants" to "look up whether this role grants X", against an authorization model (§2, Architecture §5.0) built deliberately around exactly three. Labels grant nothing and restrict nothing, which is what makes them cheap.
+
+| AC | Criterion | UC |
+|---|---|---|
+| AC1 | A member can add and remove labels on their own row; the organizer can do it for anyone | UC-35 |
+| AC2 | A label never affects what anyone may do — permissions remain organizer/editor/viewer | UC-35 |
+| AC3 | The roster renders permission and labels as visibly different things, never in one undifferentiated row of chips | UC-35 |
+| AC4 | The input suggests labels already used on this trip, so "Food" and "food" do not become two | UC-35 |
+| AC5 | Labels are trimmed, de-duplicated case-insensitively, and bounded in count and length so they stay readable at 390 px | UC-35 |
+
+### F12 — Overview *(built 2026-07-29)*
+
+| | |
+|---|---|
+| Requirement / Use cases | BR12 · UC-36 to UC-38 |
+| Phase / Priority | 1 · Should — pulled forward and shipped |
+| User story | As a member, I want to open a trip and immediately feel where we are and who is in it, rather than reading a static list of plans. |
+| Description | A trip lands on Overview instead of the timeline: countdown, the people and their attendance, how full the plan is, and what changed recently. At account level, the dashboard gains the same treatment — the nearest trip becomes the loud card. |
+
+**The failure mode to design against.** An Overview that summarizes the other tabs is the deadest tab in any app: visited once, never again. It earns its place only by carrying what the other views cannot — **time passing, people, and change**. The countdown alone does most of the work, because it makes the page different every day even when nobody has touched the trip.
+
+**Overview replaces Members in the nav.** The four trip views become **Overview · Timeline · Map · Budget**. Members is not deleted — it becomes the *management* screen (invites, roles, removal) reached from Overview, which is what people actually use it for; the roster itself, the part worth glancing at, moves onto Overview. Overview takes `/trips/[tripId]`, which is currently a bare redirect to the timeline, so no route is restructured. The cost is that inviting people sits one level deeper for an organizer setting a trip up, which AC7 compensates for.
+
+| Section | Source | Notes |
+|---|---|---|
+| Countdown | `trips.start_date` | Absent, not broken, when the trip has no dates |
+| People | `trip_members` + `users` | Avatars, attendance, and F11 labels if they ship |
+| Plan progress | `days`, `activities` | Days with at least one activity; count still at `idea` |
+| Recent | `activities.created_at`/`created_by`, `trip_members.created_at` | Additions and joins only — see AC4 |
+
+| AC | Criterion | UC |
+|---|---|---|
+| AC1 | Opening a trip lands on Overview; it shows a countdown when the trip has dates and omits it when it does not | UC-36 |
+| AC2 | The roster is visible without navigating: avatars and attendance for every member | UC-36 |
+| AC3 | Plan progress shows days with anything planned out of total, and how many activities are still `idea` | UC-36 |
+| AC4 | Recent shows additions and joins, derived from existing timestamps. It does **not** claim to show deletions or edits, and must not be presented as a full history | UC-37 |
+| AC5 | A trip of one member still reads well — progress without the social half | UC-36 |
+| AC6 | Viewers see Overview in full; only the management actions behind it are gated | UC-36 |
+| AC7 | An organizer can reach Invite in one tap from Overview | UC-36 |
+| AC8 | The dashboard lifts the nearest upcoming trip into a larger card with a countdown; past trips collapse into a quieter section | UC-38 |
+
+**Known gap — "hasn't answered yet" is still not representable.** `trip_members.attendance` is `NOT NULL DEFAULT 'going'`, so a member counts as going from the moment they join. The shipped screen therefore shows each member's attendance but **no "waiting on N people" nudge**, because that number cannot be computed. Fixing it means a nullable attendance or a fourth state, and a decision about how an unanswered member is treated by F6 splitting. Still out of scope; recorded here so nobody adds the nudge on top of a column that cannot support it.
+
+**What shipped, and where it lives**
+
+| Piece | File |
+|---|---|
+| Route (was a bare redirect to the timeline) | `app/trips/[tripId]/page.tsx` |
+| Progress and recent, derived — no new tables | `lib/data/overview.ts` |
+| Phase and countdown rules, one home | `lib/trips/schedule.ts` |
+| Nav, now four views without Members | `components/trip/trip-nav.tsx` |
+| Dashboard hero (AC8) | `components/trip/trip-hero-card.tsx` |
+
+Covered by TC-B20 to TC-B25 plus TC-F05/TC-F06, which pin the nav at four views and would fail if a fifth tab reappeared.
+
 ---
 
 ## 4. Priority and Build Order
@@ -312,8 +410,8 @@ flowchart LR
 | Priority | Features | Why |
 |---|---|---|
 | Must, v1 spine | F1, F2, F3, F4 | Without these there is no product |
-| Should, differentiator | F6, F8 | Where we beat chat plus spreadsheets |
-| Could | F5, F7, F9 | Enrichment once the loop works |
+| Should, differentiator | F6, F8, F10, F12 | Where we beat chat plus spreadsheets |
+| Could | F5, F7, F9, F11 | Enrichment once the loop works |
 | Won't, this version | Bookings, AI itineraries, native apps, multi-currency, ownership transfer | Out of scope |
 
 ---
@@ -377,6 +475,9 @@ flowchart LR
 | BR7 | F7 Votes and comments | UC-27, UC-28 | 4 | Could |
 | BR8 | F8 Public share view | UC-29, UC-30 | 4 | Should |
 | BR9 | F9 Realtime | UC-31 | 4 | Could |
+| BR10 | F10 Prep list *(proposed)* | UC-32 to UC-34 | 2 | Should |
+| BR11 | F11 Member labels *(proposed)* | UC-35 | 1 | Could |
+| BR12 | F12 Overview *(built)* | UC-36 to UC-38 | 1 | Should |
 
 ---
 

@@ -2,18 +2,18 @@
 
 ### GoGoTravel — Technical Design
 
-|                        |                                               |
-| ---------------------- | --------------------------------------------- |
-| **Document**     | Architecture / Technical Design Document      |
-| **Product**      | GoGoTravel                                    |
-| **Version**      | 0.4                                           |
-| **Last updated** | 2026-07-27                                    |
-| **Status**       | Approved for build — Phase 1 in progress     |
+|                        |                                                                                 |
+| ---------------------- | ------------------------------------------------------------------------------- |
+| **Document**     | Architecture / Technical Design Document                                        |
+| **Product**      | GoGoTravel                                                                      |
+| **Version**      | 0.4                                                                             |
+| **Last updated** | 2026-07-27                                                                      |
+| **Status**       | Approved for build — Phase 1 in progress                                       |
 | **Related**      | 01-BRD.md (use cases) · 02-PRD.md (features) · 05-Test-Plan.md (verification) |
 
 > **What this doc is:** the *how* — technology choices, data model, system components, and key flows. Optimized for a solo developer shipping a lean, validation-stage product.
 >
-> **Building a feature?** §12 maps each use case to its route, server action, tables and guard. **Starting work now?** §13 is the Phase 1 build plan.
+> **Building a feature?** §10 maps each use case to its route, server action, tables and guard. **Want live pass/fail status?** See `05-Test-Plan.md` and the status line in `CLAUDE.md`.
 
 ---
 
@@ -29,18 +29,22 @@
 
 ## 2. Technology Stack
 
-| Layer                        | Choice                                  | Rationale                                            |
-| ---------------------------- | --------------------------------------- | ---------------------------------------------------- |
-| **Frontend framework** | Next.js (App Router) + TypeScript       | UI + API in one codebase; great DX; easy deploy      |
-| **UI / styling**       | Tailwind CSS + shadcn/ui                | Clean, fast, looks good without a designer           |
-| **Backend**            | Next.js API routes / server actions     | Co-located with frontend; no separate service to run |
-| **Database**           | PostgreSQL (via Supabase)               | Relational fit for the data model; robust            |
-| **Auth**               | Supabase Auth                           | Email + Google login out of the box                  |
-| **Realtime**           | Supabase Realtime                       | Live updates via Postgres change subscriptions       |
-| **Authorization**      | Server actions, with RLS underneath      | Product rules in the action; RLS enforces members-only as a backstop (§5.0) |
-| **Maps**               | Mapbox GL JS (or MapLibre + a geocoder) | Pins, geocoding; generous free tier                  |
-| **Hosting**            | Vercel                                  | Push-to-deploy; free tier fits validation            |
-| **File storage**       | Supabase Storage                        | Cover images, avatars                                |
+| Layer                        | Choice                                           | Rationale                                                                            |
+| ---------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| **Frontend framework** | Next.js 16 (App Router) + TypeScript, React 19   | UI + API in one codebase; great DX; easy deploy                                      |
+| **UI / styling**       | Tailwind CSS v4 + shadcn/ui +`@base-ui/react`  | Clean, fast, looks good without a designer                                           |
+| **Drag and drop**      | `@dnd-kit/core`, `/sortable`, `/utilities` | Pointer + keyboard sensors and aria announcements out of the box (UC-18)             |
+| **Forms / validation** | `zod`                                          | Every server action parses its input before touching Postgres                        |
+| **Backend**            | Next.js server actions                           | Co-located with frontend; no separate service to run                                 |
+| **Database**           | PostgreSQL (via Supabase)                        | Relational fit for the data model; robust                                            |
+| **Auth**               | Supabase Auth                                    | Email + Google login out of the box                                                  |
+| **Realtime**           | Supabase Realtime                                | Live updates via Postgres change subscriptions. Deferred past Phase 1, not yet wired |
+| **Authorization**      | Server actions, with RLS underneath              | Product rules in the action; RLS enforces members-only as a backstop (§5.0)         |
+| **Maps**               | Mapbox GL JS (or MapLibre + a geocoder)          | Pins, geocoding; generous free tier. Phase 2, not built                              |
+| **Hosting**            | Vercel                                           | Push-to-deploy; free tier fits validation                                            |
+| **File storage**       | Supabase Storage                                 | Cover images, avatars, not yet used                                                  |
+| **Testing**            | Playwright                                       | End to end only, no unit runner. See §7.2                                           |
+| **CI**                 | GitHub Actions                                   | Runs the Playwright suite on every push/PR. See §7.2                                |
 
 > **Why Supabase:** it collapses auth + database + realtime + storage + row-level security into one managed service, which removes most of the backend work for a solo builder. If you later want fully self-hosted/free, the Postgres schema ports directly and Mapbox → MapLibre.
 
@@ -92,7 +96,8 @@ erDiagram
     TRIP ||--o{ TRIP_MEMBER : "has"
     TRIP ||--o{ TRIP_INVITE : "has"
     TRIP ||--o{ DAY : "contains"
-    DAY ||--o{ ACTIVITY : "contains"
+    TRIP ||--o{ ACTIVITY : "scopes"
+    DAY |o--o{ ACTIVITY : "schedules"
     TRIP ||--o{ PLACE : "has"
     PLACE ||--o{ ACTIVITY : "linked by"
     TRIP ||--o{ EXPENSE : "has"
@@ -146,10 +151,12 @@ erDiagram
     }
     ACTIVITY {
         uuid id PK
-        uuid day_id FK
+        uuid trip_id FK
+        uuid day_id FK "null = unscheduled pool"
         uuid place_id FK
         string title
         time start_time
+        time end_time
         string category
         string status
         int sort_order
@@ -200,10 +207,12 @@ erDiagram
 - **TripMember** — join table between User and Trip. Carries `role` (`owner`/`editor`/`viewer`) and `attendance` (`going`/`maybe`/`no`). All authorization keys off this table.
 - **TripInvite** — a shareable invite link (v1 has no email invitations). The `token` maps a URL to a trip with a baked-in `role`; the owner can revoke (`revoked_at`) or expire it. Joining is done via a `SECURITY DEFINER` RPC (`join_trip_by_invite`), so invitees never read this table directly.
 - **Day** — auto-created for each date in the trip range; the timeline's backbone.
-- **Activity** — the central object. Belongs to a Day, optionally links to a Place and to Expenses. Has `status` (`idea`/`maybe`/`confirmed`) and `sort_order` for drag-and-drop.
+- **Activity** — the central object. Carries its own `trip_id`; `day_id` is nullable, and a null one means the activity sits in the trip-wide **unscheduled pool** — an idea captured before anyone picked a date for it. Optionally links to a Place and to Expenses. Has `status` (`idea`/`maybe`/`confirmed`) and `sort_order` for drag-and-drop.
+  - `start_time` and `end_time` are both nullable and independent of scheduling: "19:00 dinner" with no end is a complete answer, and a pool card may carry a time before it has a day ("the 09:00 tour, some morning"). A CHECK constraint refuses an end with no start, since that is a broken row rather than a partial one. `end_time < start_time` means the next morning — the overnight sleeper bus — and the rule is implemented once, in `frontend/lib/timeline/time.ts`.
 - **Place** — a map pin; can be referenced by activities.
 - **Expense** + **ExpenseShare** — an expense records who paid; its shares record who owes what. `split_type` is `equal`/`custom`/`subset`. Balances are derived by summing shares vs. payments.
 - **Vote / Comment** — lightweight group decision-making on activities.
+- **TripTask** *(proposed, F10 — no migration exists)* — something the trip needs bought or prepared. Carries its own `trip_id`; `activity_id` is nullable, and a null one means a trip-wide chore rather than prep for one activity. Optional `assignee_member_id` (null = unclaimed), optional `estimated_cost` (a plain number — the trip has a single currency), and `done_at`.
 
 ### 4.3 The unifying relationship
 
@@ -211,25 +220,53 @@ An **Activity** is the join point of all four views:
 `Activity → Day` (timeline) · `Activity → Place` (map) · `Activity → Expense` (budget) · `Activity → Vote/Comment` (decisions).
 This is what makes the app feel like one tool instead of four.
 
+Only the Day link is optional. That is deliberate: an activity has to be able to exist before it is scheduled, or capturing an idea would mean committing to a date first — but it must still belong to exactly one trip, which is why `trip_id` sits on the row rather than being reached through the day.
+
+The proposed **TripTask** (F10) repeats this shape one level down: `activity_id` nullable, `trip_id` on the row. It is a third concept rather than a variant of Activity or Expense, because the verbs differ — an idea in the pool gets *scheduled* and climbs onto a day; a task gets *done* and never climbs anywhere; an expense records money that has already moved. Merging any two of them means a flag that the other two have to filter out.
+
+**If it ships, it needs a trigger.** `trip_id` living on the row opens the same hole `activities_sync_trip_id` closes: a client could file a task with an `activity_id` belonging to someone else's trip while claiming its own `trip_id`, and RLS — which only asks whether the caller is a member of `trip_id` — would wave it through. Mirror the existing trigger: a non-null `activity_id` forces `trip_id` to match that activity's.
+
+### 4.4 Schema arrives incrementally
+
+Tables ship with the phase that needs them, not up front. Check `supabase/migrations/` before assuming a table exists.
+
+```mermaid
+flowchart LR
+    P0["Phase 0<br/>auth.users → users"] --> P1["Phase 1<br/>trips · trip_members<br/>trip_invites · days · activities"]
+    P1 --> P2["Phase 2<br/>expenses · expense_shares"]
+    P2 --> P3["Phase 3<br/>places<br/>activities.place_id"]
+    P3 --> P4["Phase 4<br/>votes · comments<br/>public share projection"]
+```
+
+Feature/phase priority (which phase ships when, and why) lives in `02-PRD.md` §4.
+
+**Proposed, unscheduled (2026-07-29).** Two brainstormed features have no migration and no committed phase:
+
+| Feature | Schema it would need | Notes |
+|---|---|---|
+| F10 Prep list | `trip_tasks` + a `trip_id` sync trigger | Sits with Phase 2 — the payoff is the bridge from an estimated cost into a real expense, which needs `expenses` to exist |
+| F11 Member labels | `trip_members.labels TEXT[] DEFAULT '{}'` | One column, no new table, and **no change to `guard_trip_member_update()`** — that trigger only raises when `role`, `user_id` or `trip_id` change, so the existing "Members can update their own row" and "Owners can manage members" policies already cover writing labels. Small enough to land in Phase 1 whenever Members is next opened |
+| F12 Overview *(shipped)* | **None** | Every panel is derivable from Phase 1 tables: countdown from `trips.start_date`, roster from `trip_members`, progress from `days`/`activities`, and the recent list from `activities.created_at`/`created_by` (populated — `app/actions/activities.ts:96`) plus `trip_members.created_at`. It is a read model over what already exists, which is most of why it is cheap |
+
 ---
 
 ## 5. Authorization Model
 
 ### 5.0 Where authorization lives: server-first, RLS as backstop
 
-**Decided 2026-07-27, replacing "authorization is enforced in Postgres, not the app layer".** That earlier sentence described an app where clients talk to Postgres directly. This is not that app, and pretending otherwise cost a day of debugging (§5.4).
+**Decided 2026-07-27, replacing "authorization is enforced in Postgres, not the app layer".** That earlier sentence described an app where clients talk to Postgres directly. This is not that app, and pretending otherwise cost a day of debugging (§11, `create_trip` privilege).
 
 **Server actions are the only writer.** Nothing in `frontend/components/` or a page ever imports the Supabase client; every read goes through `lib/data/`, every write through `app/actions/`, and both run on the server. The browser never holds a connection that can write. A lint rule enforces this — see §5.3.
 
 That single fact decides where each rule belongs:
 
-| Layer | Owns | Why there |
-|---|---|---|
+| Layer                                      | Owns                                                                                                           | Why there                                                                             |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | **Server action** (`app/actions/`) | The real business rules: who may change a role, who may delete, what a valid split is, what needs confirmation | Readable, testable, and able to explain a refusal in a sentence the person can act on |
-| **RLS** | Deny-by-default plus one blunt question: *is the caller a member of this trip?* | A backstop against a mistake in the server layer, and against a key leaking |
-| **Trigger** | Rules RLS structurally cannot express, i.e. column-level ones | `trip_members_guard`: attendance yes, role no |
+| **RLS**                              | Deny-by-default plus one blunt question:*is the caller a member of this trip?*                               | A backstop against a mistake in the server layer, and against a key leaking           |
+| **Trigger**                          | Rules RLS structurally cannot express, i.e. column-level ones                                                  | `trip_members_guard`: attendance yes, role no                                       |
 
-**Why not RLS-first.** Postgres-enforced authorization is genuinely stronger, and it is the right default when untrusted clients query the database directly. It buys much less when every query already passes through trusted server code — and it is not free: nuanced rules become policy expressions that cannot be unit-tested, cannot return a useful message, and fail closed and silently. §5.4 is what that costs when a policy is wrong in a way nobody can see.
+**Why not RLS-first.** Postgres-enforced authorization is genuinely stronger, and it is the right default when untrusted clients query the database directly. It buys much less when every query already passes through trusted server code, and it is not free: nuanced rules become policy expressions that cannot be unit-tested, cannot return a useful message, and fail closed and silently. §11's `create_trip` privilege row is what that cost, once, when a policy was wrong in a way nobody could see.
 
 **What this does *not* mean.** RLS stays enabled on every table, and every new table still ships policies in the same migration. Deny-by-default is the point: if a server action is ever wrong, or the anon key leaks, the blast radius is "trips I'm a member of" rather than the whole database. Weakening or dropping RLS is not part of this decision.
 
@@ -264,60 +301,54 @@ flowchart TD
 
 **Policy matrix.** What RLS itself allows, after `20260727190000` reduced it to membership scoping (§5.0). Every policy is `TO authenticated`, so anonymous requests reach no base table at all. Read this as the *floor*, not the product rule — the column that says who may really do a thing is the one after it.
 
-| Table | SELECT | INSERT | UPDATE | DELETE | Product rule lives in |
-|---|---|---|---|---|---|
-| `users` | self, or someone you share a trip with | *(trigger only)* | self | none | — |
-| `trips` | member | *(RPC only — `create_trip`)* | owner | owner | `actions/trips.ts` |
-| `trip_members` | member | *(RPC only)* | self or owner | self or owner | `actions/members.ts` — owner's own row is protected there, and only there |
-| `trip_invites` | owner | owner | owner | owner | Not blunted: the row holds the token, and the token *is* the capability |
-| `days` | member | member | member | member | `actions/trips.ts` (owner-only edits) |
-| `activities` | member | member | member | member | `actions/activities.ts` (owner/editor) |
+| Table            | SELECT                                 | INSERT                            | UPDATE        | DELETE        | Product rule lives in                                                        |
+| ---------------- | -------------------------------------- | --------------------------------- | ------------- | ------------- | ---------------------------------------------------------------------------- |
+| `users`        | self, or someone you share a trip with | *(trigger only)*                | self          | none          | —                                                                           |
+| `trips`        | member                                 | *(RPC only — `create_trip`)* | owner         | owner         | `actions/trips.ts`                                                         |
+| `trip_members` | member                                 | *(RPC only)*                    | self or owner | self or owner | `actions/members.ts` — owner's own row is protected there, and only there |
+| `trip_invites` | owner                                  | owner                             | owner         | owner         | Not blunted: the row holds the token, and the token*is* the capability     |
+| `days`         | member                                 | member                            | member        | member        | `actions/trips.ts` (owner-only edits)                                      |
+| `activities`   | member                                 | member                            | member        | member        | `actions/activities.ts` (owner/editor)                                     |
 
 Phase 2–4 tables follow the same shape — membership in the policy, the rule in the action:
 
-| Table | RLS floor | Product rule |
-|---|---|---|
-| `places` | member | owner/editor, in the action |
-| `expenses` | member | **any member including viewers** may log one (PRD §2); payer-or-owner may edit |
-| `expense_shares` | member | Always derived — computed and written by the action, never hand-edited |
-| `votes` | member | One per `(activity_id, user_id)`, enforced by a unique index |
-| `comments` | member | Author, or the organizer, may delete |
+| Table              | RLS floor | Product rule                                                                          |
+| ------------------ | --------- | ------------------------------------------------------------------------------------- |
+| `places`         | member    | owner/editor, in the action                                                           |
+| `expenses`       | member    | **any member including viewers** may log one (PRD §2); payer-or-owner may edit |
+| `expense_shares` | member    | Always derived — computed and written by the action, never hand-edited               |
+| `votes`          | member    | One per`(activity_id, user_id)`, enforced by a unique index                         |
+| `comments`       | member    | Author, or the organizer, may delete                                                  |
 
-> The `trip_members_guard` trigger is the third layer and does not appear above: RLS lets a member update their own row, and the trigger is what stops them changing `role` while they are in there.
+> The `trip_members_guard` trigger is the third layer and does not appear above: RLS lets a member update their own row, and the trigger is what stops them changing `role` while they are in there. `activities_sync_trip_id` is the same layer for the same reason — RLS scopes an activity by `trip_id`, and the trigger is what stops a client posting a real `day_id` next to a `trip_id` from someone else's trip.
 
 **Helper functions** (all `SECURITY DEFINER`, all in the `private` schema so PostgREST won't expose them):
 
-| Function | Answers | Used by |
-|---|---|---|
-| `private.is_trip_member(trip_id)` | Am I in this trip at all? | Nearly every policy |
-| `private.is_trip_owner(trip_id)` | Am I the organizer? | `trip_members` writes, `trip_invites` |
-| `private.day_trip_id(day_id)` | Which trip does this day belong to? | `activities` policies |
-| `private.shares_trip_with(user_id)` | Do we plan a trip together? | `users` SELECT |
+| Function                              | Answers                             | Used by                                   |
+| ------------------------------------- | ----------------------------------- | ----------------------------------------- |
+| `private.is_trip_member(trip_id)`   | Am I in this trip at all?           | Nearly every policy                       |
+| `private.is_trip_owner(trip_id)`    | Am I the organizer?                 | `trip_members` writes, `trip_invites` |
+| `private.shares_trip_with(user_id)` | Do we plan a trip together?         | `users` SELECT                          |
+| `private.sync_activity_trip_id()`   | *(trigger)* keep `activities.trip_id` agreeing with the day it is on | `activities_sync_trip_id` |
 
-`private.has_trip_role(trip_id, roles[])` was dropped in `20260727190000`. It existed to put role matrices in policies, which §5.0 decided against; leaving it would invite that back.
+Two helpers have been retired, both because the question they answered stopped being one policies should ask:
+
+- `private.has_trip_role(trip_id, roles[])`, dropped in `20260727190000` — it existed to put role matrices in policies, which §5.0 decided against.
+- `private.day_trip_id(day_id)`, dropped in `20260729160000` — it reached a trip *through* a day, which an activity in the unscheduled pool has no way to do. `activities.trip_id` replaced it.
 
 ### 5.2 Implementation pattern (established in Phase 1)
 
-These conventions exist because of real Postgres/Supabase pitfalls — follow them for every new table:
+Conventions to follow for every new table, each one a real Postgres/Supabase pitfall already hit once:
 
-- **RLS helpers are `SECURITY DEFINER` functions in a `private` schema** (`private.is_trip_member`, `private.is_trip_owner`, `private.day_trip_id`, `private.shares_trip_with`). A policy that subqueries its own table (e.g. `trip_members` policy reading `trip_members`) causes Postgres's *"infinite recursion detected in policy"* error; definer functions bypass RLS and break the cycle. They live in `private` so PostgREST doesn't expose them as RPC endpoints.
-- **RLS can't restrict columns**, so row-level UPDATE grants get trigger guards where needed: the `trip_members_guard` trigger lets members update their own `attendance` while blocking them from escalating their own `role`.
-- **Profile rows are created by trigger, not by clients**: `handle_new_user()` on `auth.users` inserts the `users` row at signup. There is deliberately no INSERT policy on `users`.
-- **Privileged flows are `SECURITY DEFINER` RPCs**, not permissive policies: `join_trip_by_invite(token)` validates the invite and inserts the membership, so `trip_invites` stays owner-only readable.
-- **Every write policy has an explicit `WITH CHECK`**, and every new table enables RLS + policies in the same migration as the table itself.
-- **Money survives membership changes**: `expense`/`expense_share` rows reference `users` (not `trip_members`), so removing a member revokes access but preserves the group's balances (PRD F6).
-
-**The same six rules, as a lookup table:**
-
-| Problem you'll hit | Pattern to use | Example |
-|---|---|---|
-| "infinite recursion detected in policy" | `SECURITY DEFINER` helper in `private` | `private.is_trip_member()` |
-| RLS can't restrict *columns* | Trigger guard on UPDATE | `trip_members_guard` (attendance yes, role no) |
-| Clients must not create profiles | Trigger on `auth.users` | `handle_new_user()` |
-| A flow needs rights the user lacks | `SECURITY DEFINER` RPC, narrowly scoped | `join_trip_by_invite(token)` |
-| Writes could target another trip | Explicit `WITH CHECK` on every write policy | all tables |
-| Removing a member breaks balances | Money references `users`, not `trip_members` | `expenses`, `expense_shares` |
-| A policy refuses a row that satisfies it | Narrow `SECURITY DEFINER` RPC that hard-codes `auth.uid()` | `create_trip()` — see §5.4 |
+| Problem you'll hit                                                           | Pattern to use                                                                      | Example                                          |
+| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------ |
+| "infinite recursion detected in policy" (a policy subquerying its own table) | `SECURITY DEFINER` helper in `private`, which bypasses RLS and breaks the cycle | `private.is_trip_member()`                     |
+| RLS can't restrict*columns*                                                | Trigger guard on UPDATE                                                             | `trip_members_guard` (attendance yes, role no) |
+| Clients must not create profiles                                             | Trigger on`auth.users`, no INSERT policy on `users`                             | `handle_new_user()`                            |
+| A flow needs rights the user lacks                                           | `SECURITY DEFINER` RPC, narrowly scoped                                           | `join_trip_by_invite(token)`                   |
+| Writes could target another trip                                             | Explicit`WITH CHECK` on every write policy, same migration as the table           | all tables                                       |
+| Removing a member breaks balances                                            | Money references`users`, not `trip_members`                                     | `expenses`, `expense_shares`                 |
+| A policy refuses a row that satisfies it                                     | Narrow`SECURITY DEFINER` RPC that hard-codes `auth.uid()`                       | `create_trip()` — see §9                     |
 
 ### 5.3 Keeping the boundary enforceable
 
@@ -325,51 +356,15 @@ These conventions exist because of real Postgres/Supabase pitfalls — follow th
 
 `eslint.config.mjs` restricts `@supabase/*` and `@/lib/supabase` imports to four places:
 
-| Allowed | Role |
-|---|---|
-| `lib/supabase/**` | Constructs the clients |
-| `lib/data/**` | Reads |
-| `lib/auth/**` | Session and role lookups |
-| `app/actions/**` | Writes |
-| `proxy.ts` | Session refresh on every request |
+| Allowed             | Role                             |
+| ------------------- | -------------------------------- |
+| `lib/supabase/**` | Constructs the clients           |
+| `lib/data/**`     | Reads                            |
+| `lib/auth/**`     | Session and role lookups         |
+| `app/actions/**`  | Writes                           |
+| `proxy.ts`        | Session refresh on every request |
 
 A component or page that reaches for the Supabase client now fails lint with an explanation. Two things depend on this: the trust model in §5.0 (the browser cannot write), and the cost of ever leaving Supabase — the blast radius of that migration is those four directories, not the app.
-
-### 5.4 Closed: the `trips` INSERT policy refused rows that satisfied it
-
-**Status: resolved by rewrite; the cause is a strong inference, not a proof.** Kept because the reasoning is worth having the next time a policy refuses something it shouldn't.
-
-The first time anything wrote to Postgres, creating a trip failed with:
-
-```
-new row violates row-level security policy for table "trips"   (42501)
-```
-
-The policy is `FOR INSERT WITH CHECK ((SELECT auth.uid()) = owner_id)`, and `create_trip()` assigns `owner_id` from `auth.uid()` in the same function call. Instrumenting the function to report what Postgres saw at the moment of refusal ruled out every ordinary explanation:
-
-| Suspected | Observed |
-|---|---|
-| Caller not authenticated | `current_user = authenticated`, `session_user = authenticator` |
-| `auth.uid()` returning NULL | returned the caller's id; the function's own NULL check never fired |
-| JWT identity mismatch | `jwt_sub` equalled `auth.uid()` exactly |
-| Policy missing on the remote database | all four `trips` policies present, INSERT one included, applying to `public` |
-| Missing profile row (FK violation) | that would raise 23503, not 42501 |
-
-So the caller satisfied the condition as written, and the write was still refused. Everything that reads through `private.is_trip_member()` works — the timeline, roster and settings pages all load — so the `private` schema, its helpers and the SELECT policies are sound. The defect is specific to this write path.
-
-**What was done:** `create_trip()` became `SECURITY DEFINER` (migration `20260727180000`). It is safe for the reason in §11 — it assigns `owner_id` from `auth.uid()` and never from a parameter, so it cannot be used to create a trip owned by anyone else. Its `auth.uid() IS NULL` check is now load-bearing rather than defensive.
-
-**How it was resolved.** Every policy used `(SELECT auth.uid())` — the subselect form Supabase recommends so the value is cached as an InitPlan rather than re-evaluated per row. `20260727190000` rewrote them all with the plain `auth.uid()` call, and deleting a trip, which goes through `USING (owner_id = auth.uid())`, then worked.
-
-**Why that is inference and not proof.** Deletion was never attempted under the old subselect policy, so we have one working data point rather than a before-and-after. That migration also changed the policies from `TO public` to `TO authenticated`, so two things moved at once — though a `TO public` policy applying to `authenticated` is not a plausible cause of a refusal. Proving it would take a scratch table with both forms of the same policy; not worth doing on a hunch that no longer blocks anything.
-
-**What the diagnostics did settle**, read back from the live database before the aid was removed in `20260727200000`:
-
-- `own_profile_rows: 1` — the account had its profile row, so the foreign-key theory that prompted the `20260727160000` backfill was wrong. That migration is still correct for accounts predating the trigger; it just was not this.
-- `db_user: authenticated`, `uid` matching the JWT `sub` — the caller's identity was never in question.
-- The rewritten policies are stored exactly as written, `TO authenticated`, permissive.
-
-**If a 42501 appears again:** re-add `rls_diagnostics()` from `20260727180000`, and suspect the policy expression before suspecting the caller.
 
 ---
 
@@ -392,12 +387,7 @@ sequenceDiagram
     SA-->>O: redirect to /trips/{id}/timeline
 ```
 
-| Step | Writes | Guard |
-|---|---|---|
-| 1 | `trips` | any authenticated user may create |
-| 2 | `trip_members` | creator becomes `owner` |
-| 3 | `days` | one row per date in `[start_date, end_date]` |
-| 4 | — | all three in one transaction; a partial trip is never visible |
+All three inserts happen in one transaction, so a partial trip is never visible.
 
 ### 6.1b Invite & join (link-only in v1) *(UC-07, UC-08, UC-09)*
 
@@ -479,176 +469,196 @@ sequenceDiagram
     S-->>M: Balances + "who owes whom"
 ```
 
-**Worked example — €100 dinner, 3 participants, Ana paid**
-
-| Person | Paid | Share | Balance | Settlement |
-|---|---:|---:|---:|---|
-| Ana (joined 1st) | 100.00 | 33.34 | **+66.66** | receives 33.33 from Ben and 33.33 from Chi |
-| Ben | 0.00 | 33.33 | −33.33 | pays Ana 33.33 |
-| Chi | 0.00 | 33.33 | −33.33 | pays Ana 33.33 |
-| **Σ** | **100.00** | **100.00** | **0.00** | 2 transactions |
-
 > Invariants worth asserting in code: shares sum to the amount, balances sum to zero, and the settlement list has at most *n − 1* transactions.
 
 ---
 
-## 7. Application Structure (proposed)
+## 7. Application Structure (as built, Phase 1)
 
 ```text
 gogotravel/
-├─ docs/                      # BRD, PRD, Architecture (this folder)
-├─ frontend/                  # Next.js web application
+├─ docs/                        # BRD, PRD, Architecture (this folder), Test Plan
+├─ .github/workflows/e2e.yml    # CI: npm ci, Playwright, Sheet writeback (§7.2)
+├─ scripts/
+│  ├─ seed-test-accounts.py     # creates/repairs the three Playwright login accounts
+│  └─ set-github-secrets.ps1    # pushes .env.local values to GitHub Actions secrets
+├─ frontend/                    # Next.js web application
 │  ├─ app/
-│  │  ├─ (auth)/              # login, signup
-│  │  ├─ dashboard/           # user's trips
+│  │  ├─ (auth)/{login,signup}/ # F1
+│  │  ├─ dashboard/{,new/}      # F2, trip list, create form
 │  │  ├─ trips/[tripId]/
-│  │  │  ├─ timeline/         # F4
-│  │  │  ├─ map/              # F5
-│  │  │  ├─ budget/           # F6
-│  │  │  └─ members/          # F3
-│  │  ├─ share/[slug]/        # F8 public read-only view
-│  │  └─ actions/             # server actions
-│  ├─ components/             # UI (shadcn-based)
+│  │  │  ├─ timeline/           # F4, done
+│  │  │  ├─ settings/           # F2 edit/delete
+│  │  │  ├─ members/            # F3
+│  │  │  ├─ map/                # F5, route exists, not implemented (Phase 2)
+│  │  │  └─ budget/             # F6, route exists, not implemented (Phase 2)
+│  │  ├─ join/[token]/          # UC-08 invite acceptance
+│  │  ├─ share/[slug]/          # F8 public read-only view
+│  │  └─ actions/                # server actions, the only writers (§5.0)
+│  │     ├─ trips.ts, activities.ts, members.ts, invites.ts, auth.ts
+│  ├─ components/
+│  │  ├─ timeline/               # DndContext board, unscheduled pool, tickets, day rail
+│  │  ├─ trip/, members/, auth/, shared/
+│  │  └─ ui/                     # shadcn primitives
 │  ├─ lib/
-│  │  ├─ supabase/            # client + server helpers
-│  │  ├─ auth/
-│  │  └─ settlement.ts        # debt-simplification logic
-│  └─ types/                  # shared TypeScript types
-└─ supabase/                  # Backend / Database
-   ├─ migrations/             # SQL schema + RLS policies
+│  │  ├─ supabase/               # client + server helpers (only importers of the SDK, with app/actions/)
+│  │  ├─ auth/                   # requireTripRole and friends
+│  │  ├─ data/                   # server-side reads (trips.ts, etc.)
+│  │  ├─ timeline/               # reorder.ts (bucket → flat p_to_index), time.ts (clock rules)
+│  │  ├─ forms.ts, format.ts, utils.ts
+│  │  └─ settlement.ts           # debt-simplification logic, stubbed, Phase 2
+│  ├─ tests/                      # Playwright, see §7.2
+│  └─ types/database.ts          # generated, not committed. Regenerate with `npm run gen:types`
+└─ supabase/
+   ├─ migrations/                # one file per change, schema + RLS together (§11 has the current inventory)
    └─ seed.sql
 ```
 
-| Folder | Holds | Feature | Rule of thumb |
-|---|---|---|---|
-| `app/(auth)/` | login, signup | F1 | Auth UI only; session handling in `lib/supabase` |
-| `app/dashboard/` | trip list, create form | F2 | Entry point after login |
-| `app/trips/[tripId]/timeline` | days + activities | F4 | The default trip view |
-| `app/trips/[tripId]/map` | pins, place editor | F5 | Mapbox loads client-side only |
-| `app/trips/[tripId]/budget` | expenses, balances, settle-up | F6 | Reads compute via `lib/settlement.ts` |
-| `app/trips/[tripId]/members` | members, roles, invites | F3 | Owner-only controls hidden *and* rejected server-side |
-| `app/share/[slug]/` | public read-only page | F8 | Anonymous — never uses the authed client |
-| `app/actions/` | all mutations | all | **Every write goes here**, never client-side inserts |
-| `lib/supabase/` | client/server helpers | — | One server client per request |
-| `lib/settlement.ts` | balances + greedy settlement | F6 | Pure functions; easy to hand-check |
-| `types/database.ts` | generated DB types | — | Regenerate on every schema change |
-| `supabase/migrations/` | schema + RLS | all | Table and its policies in the *same* file |
+| Folder                            | Holds                                                                                                            | Feature | Rule of thumb                                                                                                            |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `app/(auth)/`                   | login, signup                                                                                                    | F1      | Auth UI only; session handling in`lib/supabase`                                                                        |
+| `app/dashboard/`                | trip list, create form                                                                                           | F2      | Entry point after login                                                                                                  |
+| `app/trips/[tripId]/timeline`   | days + activities, drag-and-drop                                                                                 | F4      | The default trip view; client boundary starts at`TimelineBoard`                                                        |
+| `app/trips/[tripId]/settings`   | edit/delete trip                                                                                                 | F2      | Day reconciliation asks before dropping a planned day                                                                    |
+| `app/trips/[tripId]/members`    | members, roles, invites                                                                                          | F3      | Owner-only controls hidden*and* rejected server-side                                                                   |
+| `app/trips/[tripId]/map`        | pins, place editor                                                                                               | F5      | Not implemented. Phase 2                                                                                                 |
+| `app/trips/[tripId]/budget`     | expenses, balances, settle-up                                                                                    | F6      | Not implemented. Phase 2; reads will compute via`lib/settlement.ts`                                                    |
+| `app/share/[slug]/`             | public read-only page                                                                                            | F8      | Anonymous, never uses the authed client                                                                                  |
+| `app/actions/`                  | all mutations                                                                                                    | all     | **Every write goes here**, never client-side inserts; enforced by an eslint import-boundary rule (§5.0)           |
+| `components/timeline/`          | `TimelineBoard` (owns `DndContext`), `UnscheduledPool`, `MovableTicket`/`SortableTicket`, `DayRail`, `ActivityTicket`, `ActivityTimeChip`, `ActivityQuickActions`, `Add`/`EditActivityDialog` | F4      | `DayRail` and `ActivityTicket` are client components because every card needs a dnd-kit hook. One `DndContext` spans the pool and every day, since moving between them is the point |
+| `lib/supabase/`                 | client/server helpers                                                                                            | n/a     | One server client per request                                                                                            |
+| `lib/auth/`                     | `requireTripRole` and other guards                                                                             | all     | Called at the top of every mutating action, before any query                                                             |
+| `lib/data/`                     | server-side reads (`trips.ts`, …)                                                                             | all     | `compareActivities` re-exports from `lib/timeline/reorder.ts` so client code can share it without importing Supabase |
+| `lib/timeline/reorder.ts`       | tray/timed bucket math for drag-and-drop                                                                         | F4      | Mirrors the`ORDER BY` in `move_activity`; the two must change together. Takes a plain activity list, so the pool and a day share it |
+| `lib/timeline/time.ts`          | clock arithmetic: overnight ranges, clash detection, the suggested start                                         | F4      | The only implementation of "`end_time` < `start_time` means the next morning"                                       |
+| `lib/settlement.ts`             | balances + greedy settlement                                                                                     | F6      | Pure functions, currently stubbed; easy to hand-check once built                                                         |
+| `types/database.ts`             | generated DB types                                                                                               | n/a     | Regenerate on every schema change; gitignored                                                                            |
+| `supabase/migrations/`          | schema + RLS                                                                                                     | all     | Table and its policies in the*same* file                                                                               |
+| `scripts/seed-test-accounts.py` | creates/repairs the owner/editor/viewer logins                                                                   | testing | Re-runnable; only touches roles it actually (re)creates                                                                  |
+| `.github/workflows/e2e.yml`     | CI pipeline                                                                                                      | testing | `npm ci` against the committed lockfile, then the full Playwright suite                                                |
+
+### 7.1 What each trip view actually does today
+
+| View          | State                                                                                      |
+| ------------- | ------------------------------------------------------------------------------------------ |
+| Timeline (F4) | Full CRUD + drag-and-drop reorder/move, unscheduled pool, start/end times, done             |
+| Members (F3)  | Invites, roles, removal — the *management* screen. No longer a nav tab; the roster itself moved to Overview |
+| Settings (F2) | Edit trip, day reconciliation, delete, done                                                |
+| Map (F5)      | Route and empty page only, no pins, no Mapbox integration yet                              |
+| Budget (F6)   | Route and empty page only.`settlement.ts` has the algorithm stubbed but nothing calls it |
+| Share (F8)    | Public read-only projection, done                                                          |
+| Overview (F12) | Countdown, roster, plan progress and a derived recent list, done. Lives at `/trips/[tripId]`, which was a bare `redirect()` before 2026-07-29 |
+
+**The nav changed shape when F12 shipped (2026-07-29).** The four views are Overview · Timeline · Map · Budget. Members is demoted from a top-level tab to the management screen behind Overview — the roster moved onto Overview, `/trips/[tripId]/members` kept invites, roles and removal. `TABS` in `components/trip/trip-nav.tsx` is the single place that defines this, and TC-F05/TC-F06 now assert it by name, so a fifth tab cannot reappear unnoticed.
+
+One subtlety worth keeping: Overview's tab key is the empty string, because it *is* the trip root. A plain `pathname.startsWith()` over the keys therefore matches every sub-route and lights all four tabs at once — the nav resolves the longest match instead, and TC-F06 asserts exactly one `aria-current`.
+
+### 7.2 Testing and CI
+
+**Playwright is the only test runner in this repo. There is no unit test layer.** `frontend/playwright.config.ts` defines four projects:
+
+| Project        | What it covers                                              | Notes                                                                                                                               |
+| -------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `setup`      | Signs in once per role (owner/editor/viewer), saves cookies | Everything else depends on this                                                                                                     |
+| `api`        | Suite E, PostgREST/RPC calls with no browser at all         | Deliberately talks to the API the way an attacker would, to prove RLS and the action guards hold even without a UI in front of them |
+| `chromium`   | Suites A to D, F, the browser-driven specs                  | Desktop viewport, 1280x800                                                                                                          |
+| `mobile-390` | Specs tagged`@responsive`                                 | iPhone-14-shaped viewport at exactly 390px, matching TC-F05's requirement                                                           |
+
+Specs live under `frontend/tests/e2e/*.spec.ts`, one file per rough area (`auth`, `trips`, `timeline`, `members`, `journeys`, `regression`, `states-a11y`), plus `tests/api/permissions.spec.ts` for suite E. Every spec title is prefixed with its test-plan case ID (`TC-B01 …`); see `docs/05-Test-Plan.md` §12 for the file-to-section map. Shared setup lives in `tests/support/`: `fixtures.ts` drives trip creation and role-joining through the real UI rather than seeding rows, since RLS means a fixture that inserts directly would need a service key, which defeats the point of suite E. `env.ts` reads the test account credentials.
+
+A custom reporter, `tests/reporters/sheets-reporter.ts`, writes each run's pass/fail back into the Google Sheet built from the test plan, using a service account key. It degrades to a no-op warning if that credential is absent, so a local run without it still works normally.
+
+CI (`.github/workflows/e2e.yml`) runs on every push and pull request against `main`, plus manual dispatch. The job checks out the repo, sets up Node 24 with npm caching, runs `npm ci`, installs Playwright's Chromium, runs the suite, then uploads the HTML report as an artifact. Test account credentials and Supabase keys come from GitHub Actions secrets (`scripts/set-github-secrets.ps1` pushes `.env.local` values there); a missing secret makes the specs that need it skip rather than fail. `npm ci` requires the committed lock file to exactly match `package.json`, so after any dependency change, regenerate `package-lock.json` and verify `npm ci` locally before pushing rather than relying on `npm install` alone (see the decision log, §11).
 
 ---
 
-## 8. Build Phases (technical)
+## 8. Non-Functional / Cross-Cutting
 
-| Phase                   | Delivers                                                   | Features   | Use cases      | Done when                                                      |
-| ----------------------- | ---------------------------------------------------------- | ---------- | -------------- | -------------------------------------------------------------- |
-| **0. Setup**      | Repo, Next.js, Supabase project, auth, deploy pipeline     | F1         | UC-01, UC-02   | A stranger can sign up on the deployed URL                     |
-| **1. Spine**      | Trips, members, invite links, days, timeline w/ activities | F2, F3, F4 | UC-03 – UC-18 | A real group plans a real trip end-to-end                      |
-| **2. Money**      | Expenses, splitting, balances, settlement                  | F6         | UC-22 – UC-26 | A trip's balances match a hand-checked spreadsheet             |
-| **3. Map**        | Places, pins, activity↔place linking                      | F5         | UC-19 – UC-21 | Timeline items show their location, pins show their activities |
-| **4. Group loop** | Voting, comments, public share view, realtime polish       | F7, F8, F9 | UC-27 – UC-31 | The share link is worth pasting into a group chat              |
+| Area                              | Approach                           | Concretely                                                                                                                      |
+| --------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Security**                | Defence at the data layer          | RLS on every table; public view is a sanitized projection; no secrets in the client bundle                                      |
+| **Performance**             | Server-render, index, limit        | SSR trip views; index FKs (`trip_id`, `day_id`); paginate long lists                                                        |
+| **Mobile-first**            | Tailwind responsive                | The share view is optimized for phones                                                                                          |
+| **Observability**           | Light at validation scale          | Vercel + Supabase dashboards only                                                                                               |
+| **Metrics**                 | SQL over our own tables            | `last_seen_at` on membership covers return visits (BRD §7)                                                                   |
+| **Data integrity**          | FKs + cascades, with one exception | Deleting a trip cascades to days/activities/expenses; removing a**member** does *not* cascade into money                |
+| **Cross-table consistency** | Trigger/check constraints          | `activities_sync_trip_id` already does this for `activities.trip_id` vs the day it is on. Phase 2's `expenses` carries both `trip_id` and `activity_id` and needs the same treatment |
 
-**Schema arriving per phase**
-
-```mermaid
-flowchart LR
-    P0["Phase 0<br/>auth.users → users"] --> P1["Phase 1<br/>trips · trip_members<br/>trip_invites · days · activities"]
-    P1 --> P2["Phase 2<br/>expenses · expense_shares"]
-    P2 --> P3["Phase 3<br/>places<br/>activities.place_id"]
-    P3 --> P4["Phase 4<br/>votes · comments<br/>public share projection"]
-```
-
-> Ship Phase 1 to real testers before building Phase 2. Realtime (F9) comes largely free with Supabase and can be layered in early. Tables that don't exist yet — `places`, `expenses`, `votes`, `comments` — must not be assumed present; check `supabase/migrations/` first.
+> Feature/phase roadmap and deferred scope live in `01-BRD.md` §4 and `02-PRD.md` §4, not duplicated here.
 
 ---
 
-## 9. Non-Functional / Cross-Cutting
+## 9. Key Technical Decisions (log)
 
-| Area | Approach | Concretely |
-|---|---|---|
-| **Security** | Defence at the data layer | RLS on every table; public view is a sanitized projection; no secrets in the client bundle |
-| **Performance** | Server-render, index, limit | SSR trip views; index FKs (`trip_id`, `day_id`); paginate long lists |
-| **Mobile-first** | Tailwind responsive | The share view is optimized for phones |
-| **Observability** | Light at validation scale | Vercel + Supabase dashboards only |
-| **Metrics** | SQL over our own tables | `last_seen_at` on membership covers return visits (BRD §7) |
-| **Data integrity** | FKs + cascades, with one exception | Deleting a trip cascades to days/activities/expenses; removing a **member** does *not* cascade into money |
-| **Cross-table consistency** | Trigger/check constraints | When Phase 2 adds `expenses` carrying both `trip_id` and `activity_id`, enforce that the activity belongs to the same trip |
-
----
-
-## 10. Future / Deferred (post-validation)
-
-| Deferred item | Why not now | What would trigger it |
-|---|---|---|
-| AI itinerary drafting ("3 days in Kyoto, food + temples, $800") | Validation first; big surface area | Groups say the blank timeline is the hard part |
-| Auto travel-time between places & feasibility warnings | Needs routing APIs and good place data | Map (Phase 3) gets real use |
-| Multi-currency with live FX | FX complexity, rounding, history | A cross-border trip appears in testing |
-| Booking / email-parsing integrations | Parsing and auth surface is large | Users keep pasting confirmation emails |
-| Native mobile apps or PWA offline mode | Responsive web is enough at this stage | Offline complaints on real trips |
-| In-app settlement / payments | Legal and compliance scope | Settlement gets used and people ask to pay in-app |
-| Ownership transfer | Rare in small groups | An organizer drops out mid-planning |
-
----
-
-## 11. Key Technical Decisions (log)
-
-| Decision                | Choice                                                                     | Why                                                                                       |
-| ----------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| Repository structure    | Monorepo (frontend/ & supabase/)                                           | Cleaner root directory, better separation of frontend vs DB config                        |
-| Backend approach        | Supabase (BaaS) vs custom server                                           | Solo-dev speed; auth+DB+realtime included                                                 |
-| Backend, revisited 2026-07-27 | Keep Supabase                                                        | Nothing on the roadmap (§10) needs a custom backend: AI drafting, routing, FX and email parsing are all outbound calls or webhooks, and mobile is a Supabase *strength*. Rewriting auth alone — confirmation, reset, refresh, OAuth — is weeks of re-solving a solved problem mid-validation. What would change the answer: a public partner API needing keys and rate limits, heavy transactional business logic, or data that stops being relational |
-| Authorization stance    | Server-first, RLS as backstop (§5.0)                                      | Every query already passes through trusted server code, so Postgres-enforced *product* rules buy little and cost much: they can't be unit-tested, can't explain a refusal, and fail closed and silently (§5.4 is the bill). RLS stays on every table for deny-by-default |
-| Boundary enforcement    | `no-restricted-imports` on `@supabase/*`                                  | The server-first model is only true while the client cannot reach the database; a lint rule is cheaper than remembering (§5.3) |
-| Rendering               | Next.js SSR + server actions                                               | Fast, SEO-friendly share pages, less API glue                                             |
-| Maps                    | Mapbox (v1)                                                                | Best DX; MapLibre is the free fallback                                                    |
-| Currency                | Single per trip (v1)                                                       | Avoids FX complexity during validation                                                    |
-| Invitations             | Shareable links only (v1)                                                  | Matches group-chat behavior; avoids email-service dependency                              |
-| Expense participants    | Signed-up members only (v1)                                                | Simpler model/settlement; share view covers passive people                                |
-| Member removal & money  | Access revoked, financial records preserved                                | Balances must stay correct; money history is immutable to membership                      |
-| RLS implementation      | `SECURITY DEFINER` helpers in `private` schema + trigger guards + RPCs | Avoids policy recursion; RLS can't restrict columns; privileged flows stay narrow (§5.2) |
-| Signup profile creation | Trigger on`auth.users`, plus a one-off backfill                          | Clients can't insert profiles; no INSERT policy needed on`users`. The trigger only ever fires for *new* accounts, so `20260727160000` backfills any that predate it and makes the trigger `ON CONFLICT DO NOTHING` |
-| `create_trip` privilege | `SECURITY DEFINER` rather than invoker                                   | Its `trips` insert was refused with 42501 while satisfying the policy — see §5.4 below. Safe because the function assigns `owner_id` from `auth.uid()` itself |
-| Timeline drag scope, 2026-07-28 | Timed cards change day only; free reordering is the untimed tray | `move_activity()` renumbers by `start_time ASC NULLS LAST, sort_order`, and `compareActivities()` mirrors it — the clock wins. So a timed card dropped into an arbitrary slot re-sorts on the next read and visibly snaps back. Letting the drop clear `start_time` would mutate data nobody asked to change; a per-day manual-order mode needs schema Phase 1 does not have. Restricting the gesture is the honest option, and the two buckets were already on screen |
-| `move_activity` privilege, 2026-07-28 | Stays `SECURITY INVOKER`, but stops calling `private.*` | Its cross-trip guard called `private.day_trip_id()`, which failed with 42501 for `authenticated` — a policy expression may call into `private`, a function body invoked directly may not. `SECURITY DEFINER` would have bought the fix by discarding the RLS backstop; reading `trip_id` from `days` keeps it, because that read *is* the membership check (`20260728120000`) |
-| Metrics                 | SQL over own tables (v1)                                                   | Validation-scale; no analytics integration yet                                            |
+| Decision                                       | Choice                                                                                                                                | Why                                                                                                                                                                                                                                                                       |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Repository structure                           | Monorepo (frontend/ & supabase/)                                                                                                      | Cleaner root directory, better separation of frontend vs DB config                                                                                                                                                                                                        |
+| Backend approach                               | Supabase (BaaS) vs custom server                                                                                                      | Solo-dev speed; auth+DB+realtime included                                                                                                                                                                                                                                 |
+| Backend, revisited 2026-07-27                  | Keep Supabase                                                                                                                         | Nothing on the roadmap (BRD §4) needs a custom backend: AI drafting, routing, FX and email parsing are all outbound calls or webhooks, and mobile is a Supabase strength. Rewriting auth is weeks of re-solving a solved problem mid-validation                          |
+| Authorization stance                           | Server-first, RLS as backstop (§5.0)                                                                                                 | Product rules in policy expressions can't be unit-tested and fail closed and silently. RLS stays on every table for deny-by-default                                                                                                                                       |
+| Boundary enforcement                           | `no-restricted-imports` on `@supabase/*`                                                                                          | The server-first model only holds while the client can't reach the database; a lint rule beats remembering (§5.3)                                                                                                                                                        |
+| Rendering                                      | Next.js SSR + server actions                                                                                                          | Fast, SEO-friendly share pages, less API glue                                                                                                                                                                                                                             |
+| Maps                                           | Mapbox (v1)                                                                                                                           | Best DX; MapLibre is the free fallback                                                                                                                                                                                                                                    |
+| Currency                                       | Single per trip (v1)                                                                                                                  | Avoids FX complexity during validation                                                                                                                                                                                                                                    |
+| Invitations                                    | Shareable links only (v1)                                                                                                             | Matches group-chat behavior; avoids email-service dependency                                                                                                                                                                                                              |
+| Expense participants                           | Signed-up members only (v1)                                                                                                           | Simpler model/settlement; share view covers passive people                                                                                                                                                                                                                |
+| Member removal & money                         | Access revoked, financial records preserved                                                                                           | Balances must stay correct; money history is immutable to membership                                                                                                                                                                                                      |
+| RLS implementation                             | `SECURITY DEFINER` helpers in `private` schema + trigger guards + RPCs                                                            | Avoids policy recursion; RLS can't restrict columns; privileged flows stay narrow (§5.2)                                                                                                                                                                                 |
+| Signup profile creation                        | Trigger on`auth.users`, plus a one-off backfill                                                                                     | Clients can't insert profiles, so there's no INSERT policy on`users`. The backfill (`20260727160000`) covers accounts that predate the trigger                                                                                                                        |
+| `create_trip` privilege                      | `SECURITY DEFINER` rather than invoker                                                                                              | Its`trips` insert was refused with 42501 while satisfying the policy. Safe because the function assigns `owner_id` from `auth.uid()` itself, never a parameter                                                                                                      |
+| Timeline drag scope, 2026-07-28                | Timed cards change day only; free reordering is the untimed tray                                                                      | `move_activity()` renumbers by `start_time`, and a timed card dropped at an arbitrary slot would re-sort and snap back on the next read. Restricting the gesture is honest; clearing `start_time` on drop would mutate data nobody asked to change                  |
+| `move_activity` privilege, 2026-07-28        | Stays`SECURITY INVOKER`, but stops calling `private.*`                                                                            | Its cross-trip guard called`private.day_trip_id()`, which fails with 42501 for `authenticated`: a policy expression may call into `private`, a function body invoked directly may not. Reading `trip_id` from `days` fixes it without dropping the RLS backstop |
+| `package-lock.json` regeneration, 2026-07-29 | Delete`node_modules` and the lockfile and reinstall clean whenever a dependency changes, then verify with `npm ci` before pushing | `npm install` on Windows tolerated an inconsistent optional-dependency tree that `npm ci` on CI's Linux runner refused outright. A full reinstall plus a local `npm ci` dry run is what actually matches what CI will do                                            |
+| Unscheduled pool, 2026-07-29                   | `activities.day_id` becomes nullable and the row carries its own `trip_id`                                                       | Capturing an idea should not require picking a date first — that is the order people actually plan in. The alternative, a hidden sentinel Day per trip, needed no migration but would have been a lie in the schema that every later query had to know about. `trip_id` on the row is what lets RLS still scope a pool activity with no day to reach through |
+| Activity end time, 2026-07-29                  | `end_time TIME` nullable, with `end_time < start_time` meaning the next morning                                                | People say "from 9 to 11:30", so store what they say. Nullable because "19:00 dinner" with no end is a complete answer, not a missing one. `duration_minutes` would have dodged the overnight ambiguity but stored one thing and displayed another; the sleeper-bus case is real enough on this product to just define the wraparound and implement it once (`lib/timeline/time.ts`) |
+| Setting the time, 2026-07-29                   | A chip on the card opening native time inputs — **not** a calendar grid, and **not** inferred from where a card is dropped     | On a 390px phone a 16-hour grid gives ~37px an hour, so 15-minute precision needs a ~9px target; the OS wheel picker behind `<input type="time">` gets it right for free, matching the reasoning already recorded for `SelectInput`. Inferring a time from the drop position would also break the 2026-07-28 rule above: dragging moves a card between containers, it never edits the clock |
+| Clash handling, 2026-07-29                     | Warn, never block                                                                                                                     | A group legitimately splits up — two things at once is a plan, not a mistake. Same stance as `trip_days_at_risk`: say what is at stake and let the organizer decide                                                                                                              |
+| Prep list placement, 2026-07-29 *(proposed)*   | A third concept `trip_tasks` on the timeline — not rows in `expenses`, not activities in the pool                                | The budget computes `balance = paid − owed` over money that has moved; a prep item has no payer and a guessed amount, so it would arrive as either a broken balance or an `is_planned` flag every calculation has to filter out. Half of these items involve no money at all. Against the pool: ideas get *scheduled* and climb onto a day, tasks get *done* and never climb — same panel area, no drag grip, and no convert control, so the difference is visible rather than explained |
+| Member labels vs roles, 2026-07-29 *(proposed)* | Free-text `TEXT[]` decoration; permissions stay owner/editor/viewer                                                                 | The ask ("Team Building Planner", "Food") is about telling the group who is looking after what, not about access. User-defined *permissions* would turn every server action from a comparison against three constants into a capability lookup, against a model built deliberately around three (§5.0). Labels cost one column and need no change to `guard_trip_member_update()`, which only fires on `role`/`user_id`/`trip_id`. The one requirement is that the UI never renders them like the permission role |
+| Overview is a read model, 2026-07-29 | Derive the recent list from `created_at`/`created_by`; no `trip_events` table                                                     | A summary tab that restates the other tabs is the deadest screen in an app. What earns it a place is time, people and change — and a countdown plus "who added what" already gets most of that from Phase 1 columns, for no schema. The honest cost is that a derived feed shows additions and joins but never deletions or status changes, so the UI must not present itself as a full history. An event table is the upgrade *if people are observed reading the feed*, not because it is more correct |
+| Overview absorbs Members, 2026-07-29 | Nav becomes Overview · Timeline · Map · Budget; Members demotes to a management screen                                            | Members is a top-level tab most people open twice — once to invite, once to see who is coming — while the glanceable half of it (faces, attendance) is exactly what Overview needs. Merging keeps the bottom bar at four on a 390px phone, where a fifth tab leaves ~78px each, and reuses `/trips/[tripId]`, which is currently a bare redirect. The cost is that an organizer's most-used setup screen sits one level deeper, paid back with an Invite action on Overview |
+| Metrics                                        | SQL over own tables (v1)                                                                                                              | Validation-scale; no analytics integration yet                                                                                                                                                                                                                            |
 
 ---
 
-## 12. Use Case → Implementation Map
+## 10. Use Case → Implementation Map
 
 Where each use case from **BRD §6** actually lives. Routes are under `frontend/app/`; mutations are server actions in `app/actions/`. "Guard" is the rule that must hold in Postgres — RLS policy, trigger, or `SECURITY DEFINER` RPC (§5.2).
 
-| UC                         | Route / entry point         | Mutation                                | Tables touched                        | Guard                                                                      |
-| -------------------------- | --------------------------- | --------------------------------------- | ------------------------------------- | -------------------------------------------------------------------------- |
-| UC-01 Sign up              | `(auth)/signup`           | Supabase Auth                           | `auth.users` → `users`           | `handle_new_user()` trigger creates the profile                          |
-| UC-02 Log in/out           | `(auth)/login`            | Supabase Auth                           | —                                    | middleware redirects unauthenticated private routes                        |
-| UC-03 Dashboard            | `dashboard/`              | read                                    | `trips`, `trip_members`           | SELECT via`private.is_trip_member`                                       |
-| UC-04 Create trip          | `dashboard/` → form      | `createTrip` → `create_trip` RPC    | `trips`, `trip_members`, `days` | insert trip + owner membership + one day per date, one transaction         |
-| UC-05 Edit trip            | `trips/[tripId]/settings` | `updateTrip` → `update_trip` RPC    | `trips`, `days`                   | `private.is_trip_owner`; date change reconciles `days`, and dropping a planned day needs confirmation (`trip_days_at_risk`) |
-| UC-06 Delete trip          | `trips/[tripId]/settings` | `deleteTrip`                          | `trips` (cascades)                  | owner-only; FK`ON DELETE CASCADE`                                        |
-| UC-07 Invite link          | `trips/[tripId]/members`  | `createInvite`                        | `trip_invites`                      | owner-only insert; table is owner-readable only                            |
-| UC-08 Join by link         | `join/[token]`            | RPC`join_trip_by_invite`              | `trip_invites`, `trip_members`    | `SECURITY DEFINER`; validates not revoked/expired; idempotent            |
-| UC-09 Revoke invite        | `trips/[tripId]/members`  | `revokeInvite`                        | `trip_invites`                      | owner-only; sets`revoked_at`                                             |
-| UC-10 Change role          | `trips/[tripId]/members`  | `updateMemberRole`                    | `trip_members`                      | owner-only;`trip_members_guard` blocks self-escalation                   |
-| UC-11 Remove member        | `trips/[tripId]/members`  | `removeMember`                        | `trip_members`                      | owner-only;**no cascade into `expenses`/`expense_shares`**       |
-| UC-12 Attendance           | `trips/[tripId]/members`  | `setAttendance`                       | `trip_members`                      | self-row update; guard allows`attendance`, blocks `role`               |
-| UC-13 Leave trip           | `trips/[tripId]/members`  | `leaveTrip`                           | `trip_members`                      | delete own row; rejected if`role = owner`                                |
-| UC-14 View timeline        | `trips/[tripId]/timeline` | read                                    | `days`, `activities`, `places`  | member SELECT via`private.day_trip_id`                                   |
-| UC-15 Add activity         | timeline                    | `createActivity`                      | `activities`                        | member in RLS; owner/editor in the action (§5.0)                          |
-| UC-16 Edit/delete activity | timeline                    | `updateActivity` / `deleteActivity` | `activities`                        | editor+; delete cascades votes/comments, nulls`expenses.activity_id`     |
-| UC-17 Activity status      | timeline                    | `setActivityStatus`                   | `activities`                        | editor+                                                                    |
-| UC-18 Reorder / move       | timeline (drag)             | `moveActivity`                        | `activities`                        | editor+; updates`day_id` + `sort_order`                                |
-| UC-19 Add place            | `trips/[tripId]/map`      | `createPlace`                         | `places`                            | editor+; geocode client-side (Mapbox)                                      |
-| UC-20 Link place           | timeline / map              | `linkActivityPlace`                   | `activities.place_id`               | editor+; place must belong to the same trip                                |
-| UC-21 Browse map           | `trips/[tripId]/map`      | read                                    | `places`, `activities`            | member SELECT                                                              |
-| UC-22 Log expense          | `trips/[tripId]/budget`   | `createExpense`                       | `expenses`, `expense_shares`      | member-wide INSERT (viewers included); shares computed server-side         |
-| UC-23 Split subset/custom  | budget form                 | `createExpense`                       | `expense_shares`                    | server validates shares sum to`amount`                                   |
-| UC-24 Edit/delete expense  | budget                      | `updateExpense` / `deleteExpense`   | `expenses`, `expense_shares`      | `payer_id = auth.uid()` OR owner; shares recomputed                      |
-| UC-25 Balance              | `trips/[tripId]/budget`   | read + compute                          | `expenses`, `expense_shares`      | `lib/settlement.ts`: balance = paid − owed                              |
-| UC-26 Settlement           | `trips/[tripId]/budget`   | compute                                 | —                                    | `lib/settlement.ts` greedy simplification (§6.3)                        |
-| UC-27 Vote                 | timeline / activity         | `toggleVote`                          | `votes`                             | member; unique`(activity_id, user_id)`                                   |
-| UC-28 Comment              | activity                    | `addComment` / `deleteComment`      | `comments`                          | member insert; delete = author or owner                                    |
-| UC-29 Publish share        | `trips/[tripId]/settings` | `setPublicShare`                      | `trips.is_public`, `public_slug`  | owner-only; slug is random and unguessable                                 |
-| UC-30 Public page          | `share/[slug]`            | read (anon)                             | sanitized projection                  | `SECURITY DEFINER` view/RPC keyed on slug; base tables stay members-only |
-| UC-31 Realtime             | all trip views              | subscribe                               | change feed per trip                  | Realtime respects RLS — subscribers only receive rows they may read       |
+| UC                         | Route / entry point         | Mutation                                | Tables touched                        | Guard                                                                                                                             |
+| -------------------------- | --------------------------- | --------------------------------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| UC-01 Sign up              | `(auth)/signup`           | Supabase Auth                           | `auth.users` → `users`           | `handle_new_user()` trigger creates the profile                                                                                 |
+| UC-02 Log in/out           | `(auth)/login`            | Supabase Auth                           | —                                    | middleware redirects unauthenticated private routes                                                                               |
+| UC-03 Dashboard            | `dashboard/`              | read                                    | `trips`, `trip_members`           | SELECT via`private.is_trip_member`                                                                                              |
+| UC-04 Create trip          | `dashboard/` → form      | `createTrip` → `create_trip` RPC   | `trips`, `trip_members`, `days` | insert trip + owner membership + one day per date, one transaction                                                                |
+| UC-05 Edit trip            | `trips/[tripId]/settings` | `updateTrip` → `update_trip` RPC   | `trips`, `days`                   | `private.is_trip_owner`; date change reconciles `days`, and dropping a planned day needs confirmation (`trip_days_at_risk`) |
+| UC-06 Delete trip          | `trips/[tripId]/settings` | `deleteTrip`                          | `trips` (cascades)                  | owner-only; FK`ON DELETE CASCADE`                                                                                               |
+| UC-07 Invite link          | `trips/[tripId]/members`  | `createInvite`                        | `trip_invites`                      | owner-only insert; table is owner-readable only                                                                                   |
+| UC-08 Join by link         | `join/[token]`            | RPC`join_trip_by_invite`              | `trip_invites`, `trip_members`    | `SECURITY DEFINER`; validates not revoked/expired; idempotent                                                                   |
+| UC-09 Revoke invite        | `trips/[tripId]/members`  | `revokeInvite`                        | `trip_invites`                      | owner-only; sets`revoked_at`                                                                                                    |
+| UC-10 Change role          | `trips/[tripId]/members`  | `updateMemberRole`                    | `trip_members`                      | owner-only;`trip_members_guard` blocks self-escalation                                                                          |
+| UC-11 Remove member        | `trips/[tripId]/members`  | `removeMember`                        | `trip_members`                      | owner-only;**no cascade into `expenses`/`expense_shares`**                                                              |
+| UC-12 Attendance           | `trips/[tripId]/members`  | `setAttendance`                       | `trip_members`                      | self-row update; guard allows`attendance`, blocks `role`                                                                      |
+| UC-13 Leave trip           | `trips/[tripId]/members`  | `leaveTrip`                           | `trip_members`                      | delete own row; rejected if`role = owner`                                                                                       |
+| UC-14 View timeline        | `trips/[tripId]/timeline` | read                                    | `days`, `activities`, `places`  | member SELECT on`activities.trip_id`                                                                                          |
+| UC-15 Add activity         | timeline                    | `createActivity`                      | `activities`                        | member in RLS; owner/editor in the action (§5.0). A missing`dayId` puts it in the unscheduled pool                            |
+| UC-16 Edit/delete activity | timeline                    | `updateActivity` / `deleteActivity` | `activities`                        | editor+; delete cascades votes/comments, nulls`expenses.activity_id`                                                            |
+| UC-17 Activity status      | timeline                    | `setActivityStatus`                   | `activities`                        | editor+                                                                                                                           |
+| UC-18 Reorder / move       | timeline (drag)             | `moveActivity`                        | `activities`                        | editor+; updates`day_id` + `sort_order`. A null `p_to_day_id` returns the card to the pool                                 |
+| UC-18b Schedule an activity | timeline (time chip)       | `setActivityTime`                     | `activities`                        | editor+; writes`start_time`/`end_time` only. Clearing the start clears the end, per the CHECK constraint                     |
+| UC-19 Add place            | `trips/[tripId]/map`      | `createPlace`                         | `places`                            | editor+; geocode client-side (Mapbox)                                                                                             |
+| UC-20 Link place           | timeline / map              | `linkActivityPlace`                   | `activities.place_id`               | editor+; place must belong to the same trip                                                                                       |
+| UC-21 Browse map           | `trips/[tripId]/map`      | read                                    | `places`, `activities`            | member SELECT                                                                                                                     |
+| UC-22 Log expense          | `trips/[tripId]/budget`   | `createExpense`                       | `expenses`, `expense_shares`      | member-wide INSERT (viewers included); shares computed server-side                                                                |
+| UC-23 Split subset/custom  | budget form                 | `createExpense`                       | `expense_shares`                    | server validates shares sum to`amount`                                                                                          |
+| UC-24 Edit/delete expense  | budget                      | `updateExpense` / `deleteExpense`   | `expenses`, `expense_shares`      | `payer_id = auth.uid()` OR owner; shares recomputed                                                                             |
+| UC-25 Balance              | `trips/[tripId]/budget`   | read + compute                          | `expenses`, `expense_shares`      | `lib/settlement.ts`: balance = paid − owed                                                                                     |
+| UC-26 Settlement           | `trips/[tripId]/budget`   | compute                                 | —                                    | `lib/settlement.ts` greedy simplification (§6.3)                                                                               |
+| UC-27 Vote                 | timeline / activity         | `toggleVote`                          | `votes`                             | member; unique`(activity_id, user_id)`                                                                                          |
+| UC-28 Comment              | activity                    | `addComment` / `deleteComment`      | `comments`                          | member insert; delete = author or owner                                                                                           |
+| UC-29 Publish share        | `trips/[tripId]/settings` | `setPublicShare`                      | `trips.is_public`, `public_slug`  | owner-only; slug is random and unguessable                                                                                        |
+| UC-30 Public page          | `share/[slug]`            | read (anon)                             | sanitized projection                  | `SECURITY DEFINER` view/RPC keyed on slug; base tables stay members-only                                                        |
+| UC-31 Realtime             | all trip views              | subscribe                               | change feed per trip                  | Realtime respects RLS — subscribers only receive rows they may read                                                              |
 
 **Two rules this table encodes** — worth remembering when adding anything new:
 
@@ -657,78 +667,22 @@ Where each use case from **BRD §6** actually lives. Routes are under `frontend/
 
 ---
 
-## 13. Phase 1 Build Plan (current)
+## 11. Current State
 
-Phase 1 delivers UC-03 to UC-18: trips, members and invites, days and the activity timeline.
+What exists in the database right now (Phase 1 spine: trips, members, invites, days, activity timeline). Live pass/fail status per test case lives in `05-Test-Plan.md`, mirrored in the `CLAUDE.md` status line; this section only tracks what's structurally in place.
 
-**Already in the repo**
+| Item       | State                                                                                                                                                                                |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Migrations | Eleven so far,`supabase/migrations/20260727094000` through `20260729160000`. Six core tables (`users`, `trips`, `trip_members`, `trip_invites`, `days`, `activities`) |
+| RLS        | Enabled on all six tables, membership-scoped (§5.0); helpers in`private`: `is_trip_member`, `is_trip_owner`, `shares_trip_with`                            |
+| Triggers   | `handle_new_user()` on `auth.users`; `trip_members_guard` against self-role-escalation; `activities_sync_trip_id` keeping an activity's `trip_id` true to its day |
+| RPCs       | `join_trip_by_invite`, `create_trip`, `update_trip`, `trip_days_at_risk`, `move_activity` (nullable`p_to_day_id`), `preview_invite`. Revoked from `anon`, granted to `authenticated`         |
+| Frontend   | Auth, dashboard, trips, timeline, members and invites all wired to Postgres; no mock layer remains                                                                                   |
 
-| Item | State |
-|---|---|
-| `supabase/migrations/20260727094000_phase1_spine.sql` | 6 tables (`users`, `trips`, `trip_members`, `trip_invites`, `days`, `activities`), indexes, `updated_at` triggers |
-| RLS | Enabled on all 6 tables, reduced to membership scoping in `20260727190000` (§5.0); helpers `is_trip_member`, `is_trip_owner`, `day_trip_id`, `shares_trip_with` in `private` |
-| Triggers | `handle_new_user()` on `auth.users`; `trip_members_guard` against self-role-escalation |
-| RPCs | `join_trip_by_invite`, `create_trip`, `update_trip`, `trip_days_at_risk`, `move_activity`, `preview_invite`, and `rls_diagnostics` (development aid, §5.4). All revoked from `anon` and granted to `authenticated` |
-| Frontend | Auth, dashboard, trips, timeline, members and invites all wired to Postgres. No mock layer remains |
-| `frontend/types/database.ts` | Generated, untracked in git |
+**Three RPCs are `SECURITY DEFINER`:** `join_trip_by_invite` and `preview_invite`, because an invite holder isn't a member yet and has no RLS read path to the trip; and `create_trip`, for the reason in §9's `create_trip` privilege row. The rest are `SECURITY INVOKER`: they exist for atomicity, not privilege, and RLS still applies inside them. Each hard-codes the identity it acts for (`auth.uid()`), never taking it from a parameter. That's what keeps a definer function from becoming a way to act as someone else, and it's the bar any future one has to clear.
 
-**Three RPCs are `SECURITY DEFINER`.** `join_trip_by_invite` and `preview_invite`, because an invite holder is by definition not yet a member and so has no RLS read path to the trip. And `create_trip`, for the reason recorded in §11 — its insert was refused by a policy it satisfied. The rest are `SECURITY INVOKER`: they exist for atomicity, not privilege, and RLS still applies inside them.
-
-Each one hard-codes the identity it acts for (`auth.uid()`), never taking it from a parameter. That is the property that keeps a definer function from becoming a way to act as someone else, and it is the bar any future one has to clear.
-
-**Build order** — each step ends with something testable in the browser.
-
-| # | Step | Delivers | Depends on | State |
-|---|---|---|---|---|
-| 1 | Add `@supabase/supabase-js` and `@supabase/ssr`; create `lib/supabase/{client,server}.ts` and middleware for session refresh | Authenticated requests | — | Done |
-| 2 | `(auth)/login`, `(auth)/signup`, sign-out; redirect unauthenticated private routes back after login | UC-01, UC-02 | 1 | Done |
-| 3 | `dashboard/` list + `createTrip` action (trip, owner membership, days in one transaction) | UC-03, UC-04 | 2 | Done — `create_trip` RPC |
-| 4 | `trips/[tripId]/settings`: `updateTrip` with day reconciliation, `deleteTrip` | UC-05, UC-06 | 3 | Done — dropping a planned day asks first (F2 AC5) |
-| 5 | `trips/[tripId]/timeline`: read days and activities; `createActivity`, `updateActivity`, `deleteActivity`, `setActivityStatus` | UC-14 to UC-17 | 3 | Done |
-| 6 | Drag and drop with `moveActivity` (day_id + sort_order) | UC-18 | 5 | Done — dnd-kit, one context over all days. Fixing the RPC was part of it: see the decision log |
-| 7 | `trips/[tripId]/members`: roster, `createInvite`, `revokeInvite`, `updateMemberRole`, `removeMember`, `setAttendance`, `leaveTrip` | UC-07, UC-09 to UC-13 | 3 | Done |
-| 8 | `join/[token]` calling the `join_trip_by_invite` RPC, token preserved across the auth redirect | UC-08 | 2, 7 | Done |
-| 9 | Role pass: hide owner and editor controls for lower roles, and verify each blocked action also fails server-side | PRD §7 check 2 | 5, 7 | **In progress** — audit found no gaps: every mutating action guards with `requireTripRole`, and every control is gated in the UI. What was missing was proof. TC-C04 and TC-B16 now walk a real second member through an invite; TC-E08 to TC-E10 remain the gap |
-
-**Where each use case stands** — the checklist to verify against. Test cases per row are in `05-Test-Plan.md`.
-
-| UC | What it is | State | Verify with |
-|---|---|---|---|
-| UC-01 | Sign up | **Done** — profile row created by trigger; cloud requires email confirmation | TC-A01 to TC-A05 |
-| UC-02 | Log in / out, redirect back | **Done** | TC-A06 to TC-A14 |
-| UC-03 | Dashboard list | **Done** — real counts for days and members | TC-B02, TC-B18 |
-| UC-04 | Create trip | **Done** — `create_trip` RPC, one day per date | TC-B01, TC-B03 to TC-B07 |
-| UC-05 | Edit trip + day reconciliation | **Done** — dropping a planned day asks first | TC-B08 to TC-B12 |
-| UC-06 | Delete trip | **Done** — typed confirmation checked against the stored name | TC-B13 to TC-B15 |
-| UC-14 | View timeline | **Done** — days and activities read from Postgres | TC-C01 to TC-C04 |
-| UC-15 | Add activity | **Done** — appended to the end of its day, status `idea` | TC-C05 to TC-C08 |
-| UC-16 | Edit / delete activity | **Done** — editing cannot change `day_id`; that is UC-18 | TC-C10, TC-C11 |
-| UC-17 | Activity status | **Done** | TC-C09 |
-| UC-18 | Reorder / move | **Done** — pointer and keyboard, optimistic with rollback. Timed cards change day only; the tray reorders freely | TC-C12, TC-C13 |
-| UC-07 | Create invite link | **Done** — token left to `gen_random_uuid()` | TC-D04, TC-D05 |
-| UC-08 | Join by link | **Done** — `preview_invite` to show it, `join_trip_by_invite` to accept | TC-D06 to TC-D09 |
-| UC-09 | Revoke invite | **Done** — sets `revoked_at`, keeps the row | TC-D10 |
-| UC-10 | Change role | **Done** — the organizer's own row is refused in the action, since RLS alone would allow it | TC-D11, TC-E06 |
-| UC-11 | Remove member | **Done** — same own-row guard | TC-D12 |
-| UC-12 | Attendance | **Done** — roster and "you" both from the session | TC-D01 to TC-D03, TC-D13 |
-| UC-13 | Leave trip | **Done** — organizer refused with an explanation | TC-D14, TC-D15 |
-
-> Phase 1 now has one gap: the role pass (step 9), and it is a verification gap rather than a code one — the audit for it found the guards and the gating already complete. `lib/mock/fixtures.ts` is deleted — every read is against Postgres.
->
-> Step 6 is also the cautionary tale for step 9. `move_activity` had been "done" since `20260727150000` and had never once succeeded — no UI called it, and suite E only asserts that *anon* is refused, which the EXECUTE grant does by itself. A guard nothing exercises is a guard nobody has checked, which is exactly what step 9 is for.
-
-**Phase 1 exit criteria**
-
-| # | Criterion |
-|---|---|
-| 1 | A real group plans a real trip end to end without the developer intervening |
-| 2 | All F2, F3, F4 acceptance criteria pass on mobile and desktop |
-| 3 | Viewer, editor and owner behave correctly, verified server-side |
-| 4 | Deployed on Vercel with both `NEXT_PUBLIC_*` env vars set |
-| 5 | No schema drift: everything in `supabase/migrations/`, types regenerated and committed |
-
-Not in Phase 1: expenses, places, votes, comments, the public share view. Those tables do not exist yet — check `supabase/migrations/` before assuming otherwise.
+Not built yet: expenses, places, votes, comments, the public share view. Those tables don't exist; check `supabase/migrations/` before assuming otherwise.
 
 ---
 
-*This is a living document. Update the decision log (§11) as choices are revisited, §12 when a route or action lands, and §13 as Phase 1 steps complete.*
+*This is a living document. Update the decision log (§9) as choices are revisited, §10 when a route or action lands, and §11 as the schema and RPC inventory changes.*
