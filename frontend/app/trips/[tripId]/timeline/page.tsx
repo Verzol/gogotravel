@@ -5,7 +5,11 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { TimelineBoard } from "@/components/timeline/timeline-board";
 import { ButtonLink } from "@/components/ui/button";
 import { canEdit as canEditRole, canManageTrip } from "@/lib/auth/roles";
-import { getTripContext, getTripDays } from "@/lib/data/trips";
+import {
+  getTripContext,
+  getTripDays,
+  getUnscheduledActivities,
+} from "@/lib/data/trips";
 import { formatDayLabel, formatWeekday } from "@/lib/format";
 
 export const metadata: Metadata = { title: "Timeline" };
@@ -16,9 +20,10 @@ export default async function TimelinePage({
   params: Promise<{ tripId: string }>;
 }) {
   const { tripId } = await params;
-  const [{ role, trip }, days] = await Promise.all([
+  const [{ role, trip }, days, unscheduled] = await Promise.all([
     getTripContext(tripId),
     getTripDays(tripId),
+    getUnscheduledActivities(tripId),
   ]);
 
   const canEdit = canEditRole(role);
@@ -60,6 +65,7 @@ export default async function TimelinePage({
           markup it is hydrating. */}
       <TimelineBoard
         days={days}
+        unscheduled={unscheduled}
         labels={Object.fromEntries(
           days.map((day) => [
             day.id,

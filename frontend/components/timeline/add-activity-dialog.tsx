@@ -4,9 +4,9 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { createActivity } from "@/app/actions/activities";
-import { Field, FormError } from "@/components/shared/field";
-import { SelectInput } from "@/components/shared/select-input";
+import { FormError } from "@/components/shared/field";
 import { SubmitButton } from "@/components/shared/submit-button";
+import { ActivityFields } from "@/components/timeline/activity-fields";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -17,16 +17,14 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { CATEGORIES, CATEGORY_LABELS } from "@/lib/auth/roles";
 import { idleState, type FormState } from "@/lib/forms";
 
 /**
- * Add an activity to one day.
+ * Add an activity to one day, or — when dayId is omitted — to the trip-wide
+ * pool of ideas with no day yet.
  *
  * Title is the only required field (PRD F4) — the point is to capture an idea
- * before anyone has decided when or whether it happens.
+ * before anyone has decided when, or where, it happens.
  */
 export function AddActivityDialog({
   tripId,
@@ -35,8 +33,8 @@ export function AddActivityDialog({
   trigger,
 }: {
   tripId: string;
-  dayId: string;
-  dayLabel: string;
+  dayId?: string;
+  dayLabel?: string;
   trigger: React.ReactElement;
 }) {
   const [open, setOpen] = useState(false);
@@ -58,52 +56,20 @@ export function AddActivityDialog({
       <DialogTrigger render={trigger} />
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Add to {dayLabel}</DialogTitle>
+          <DialogTitle>{dayId ? `Add to ${dayLabel}` : "Add an idea"}</DialogTitle>
           <DialogDescription>
-            Only the title is required. Add a time once the plan firms up.
+            {dayId
+              ? "Only the title is required. Add a time once the plan firms up."
+              : "Only the title is required. Drag it onto a day once you know when."}
           </DialogDescription>
         </DialogHeader>
 
         <form action={formAction} className="grid gap-4">
           <input type="hidden" name="tripId" value={tripId} />
-          <input type="hidden" name="dayId" value={dayId} />
+          {dayId && <input type="hidden" name="dayId" value={dayId} />}
           <FormError>{state.error}</FormError>
 
-          <Field name="title" label="Title" error={state.fieldErrors?.title} required>
-            <Input
-              id="title"
-              name="title"
-              placeholder="Dinner in Cais do Sodré"
-              autoFocus
-              required
-            />
-          </Field>
-
-          <div className="grid grid-cols-2 gap-3">
-            <Field name="startTime" label="Start time" error={state.fieldErrors?.startTime}>
-              <Input id="startTime" name="startTime" type="time" />
-            </Field>
-
-            <Field name="category" label="Category">
-              <SelectInput id="category" name="category" defaultValue="">
-                <option value="">None</option>
-                {CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {CATEGORY_LABELS[c]}
-                  </option>
-                ))}
-              </SelectInput>
-            </Field>
-          </div>
-
-          <Field name="notes" label="Notes">
-            <Textarea
-              id="notes"
-              name="notes"
-              rows={3}
-              placeholder="Booking reference, who suggested it, anything to check."
-            />
-          </Field>
+          <ActivityFields fieldErrors={state.fieldErrors} />
 
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => setOpen(false)}>

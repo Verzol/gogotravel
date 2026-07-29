@@ -1,9 +1,11 @@
 import {
   ATTENDANCE_LABELS,
+  CATEGORY_LABELS,
   ROLE_LABELS,
   STATUS_LABELS,
   type ActivityStatus,
   type Attendance,
+  type Category,
   type TripRole,
 } from "@/lib/auth/roles";
 import { cn } from "@/lib/utils";
@@ -20,6 +22,33 @@ const STATUS_STYLES: Record<ActivityStatus, string> = {
   maybe: "border-status-maybe/50 text-signal-foreground bg-status-maybe/15",
   confirmed:
     "border-status-confirmed/40 text-status-confirmed bg-status-confirmed/10",
+};
+
+/**
+ * Same three colours as STATUS_STYLES, shaped for a quick-action button
+ * instead of a static badge: a resting tint so the row reads as coloured even
+ * before anything is pressed, and a stronger fill for whichever status is
+ * already current. Shared here so a change to the palette moves the badge and
+ * the button together.
+ */
+export const STATUS_TINTS: Record<
+  ActivityStatus,
+  { resting: string; active: string }
+> = {
+  idea: {
+    resting: "text-status-idea hover:bg-status-idea/15",
+    active: "bg-status-idea/20 text-status-idea ring-1 ring-status-idea/40",
+  },
+  maybe: {
+    resting: "text-signal-foreground hover:bg-status-maybe/20",
+    active:
+      "bg-status-maybe/30 text-signal-foreground ring-1 ring-status-maybe/50",
+  },
+  confirmed: {
+    resting: "text-status-confirmed hover:bg-status-confirmed/15",
+    active:
+      "bg-status-confirmed/20 text-status-confirmed ring-1 ring-status-confirmed/40",
+  },
 };
 
 export function StatusBadge({
@@ -69,6 +98,41 @@ export function StatusStub({
         className,
       )}
     />
+  );
+}
+
+/**
+ * One pastel hue per category. "other" stays neutral on purpose — it is the
+ * catch-all, and giving it a hue would make it look like a fifth real
+ * category rather than the absence of one.
+ */
+const CATEGORY_STYLES: Record<Category, string> = {
+  food: "border-category-food/30 text-category-food bg-category-food/15",
+  sightseeing:
+    "border-category-sightseeing/30 text-category-sightseeing bg-category-sightseeing/15",
+  transport:
+    "border-category-transport/30 text-category-transport bg-category-transport/15",
+  stay: "border-category-stay/30 text-category-stay bg-category-stay/15",
+  other: "border-border text-muted-foreground bg-transparent",
+};
+
+export function CategoryBadge({
+  category,
+  className,
+}: {
+  category: Category;
+  className?: string;
+}) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center rounded-full border px-2 py-0.5 text-[0.6875rem] font-medium leading-tight",
+        CATEGORY_STYLES[category],
+        className,
+      )}
+    >
+      {CATEGORY_LABELS[category]}
+    </span>
   );
 }
 

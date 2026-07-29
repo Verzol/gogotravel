@@ -1,15 +1,19 @@
 "use client";
 
-import { StatusBadge, StatusStub } from "@/components/shared/status-badge";
-import { ActivityMenu } from "@/components/timeline/activity-menu";
+import {
+  CategoryBadge,
+  StatusBadge,
+  StatusStub,
+} from "@/components/shared/status-badge";
+import { ActivityQuickActions } from "@/components/timeline/activity-quick-actions";
+import { ActivityTimeChip } from "@/components/timeline/activity-time-chip";
 import {
   CATEGORY_LABELS,
   type ActivityStatus,
   type Category,
 } from "@/lib/auth/roles";
-import { formatTime } from "@/lib/format";
+import type { Activity } from "@/lib/timeline/reorder";
 import { cn } from "@/lib/utils";
-import type { Tables } from "@/types/database";
 
 /**
  * One activity, as a ticket clipped to the day rail.
@@ -24,15 +28,17 @@ export function ActivityTicket({
   activity,
   tripId,
   canEdit,
+  siblings,
   handle,
 }: {
-  activity: Tables<"activities">;
+  activity: Activity;
   tripId: string;
   canEdit: boolean;
+  /** The rest of the container, so the time picker can warn about clashes. */
+  siblings?: Activity[];
   handle?: React.ReactNode;
 }) {
   const status = activity.status as ActivityStatus;
-  const time = formatTime(activity.start_time);
   const category = activity.category as Category | null;
 
   return (
@@ -48,24 +54,34 @@ export function ActivityTicket({
       {handle}
 
       <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          {/* Time repeats here for phones, where the rail gutter is hidden. */}
-          {time && (
-            <span className="tabular text-xs font-medium text-muted-foreground sm:hidden">
-              {time}
-            </span>
-          )}
-          <h4 className="min-w-0 text-sm font-medium leading-snug">
-            {activity.title}
-          </h4>
-        </div>
+        <h4 className="min-w-0 text-sm font-medium leading-snug">
+          {activity.title}
+        </h4>
 
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
+          {/* The rail gutter carries the clock on wide screens, but it is
+              hidden on phones and an untimed card has no gutter row at all —
+              so the chip is where the time always lives, and where it is set. */}
+          <ActivityTimeChip
+            tripId={tripId}
+            activityId={activity.id}
+            title={activity.title}
+            startTime={activity.start_time}
+            endTime={activity.end_time}
+            siblings={siblings}
+            canEdit={canEdit}
+          />
           <StatusBadge status={status} />
           {category && CATEGORY_LABELS[category] && (
-            <span className="rounded-full border border-border px-2 py-0.5 text-[0.6875rem] text-muted-foreground">
-              {CATEGORY_LABELS[category]}
-            </span>
+            <CategoryBadge category={category} />
+          )}
+
+          {canEdit && (
+            <ActivityQuickActions
+              className="ml-auto"
+              tripId={tripId}
+              activity={activity}
+            />
           )}
         </div>
 
@@ -75,15 +91,6 @@ export function ActivityTicket({
           </p>
         )}
       </div>
-
-      {canEdit && (
-        <ActivityMenu
-          tripId={tripId}
-          activityId={activity.id}
-          title={activity.title}
-          status={status}
-        />
-      )}
     </article>
   );
 }

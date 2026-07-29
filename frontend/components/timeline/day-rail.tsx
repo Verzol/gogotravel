@@ -115,6 +115,7 @@ export function DayRail({
                 dayId={day.id}
                 tripId={tripId}
                 canEdit={canEdit}
+                siblings={day.activities}
               />
             </RailRow>
           ))}
@@ -136,6 +137,7 @@ export function DayRail({
                     dayId={day.id}
                     tripId={tripId}
                     canEdit={canEdit}
+                    siblings={day.activities}
                   />
                 ))}
               </SortableContext>
@@ -166,8 +168,17 @@ export function DayRail({
 }
 
 /**
- * A timed row: the clock time in the gutter, a tick on the line, the ticket.
- * The gutter collapses on phones — the time moves inside the ticket instead.
+ * A timed row: the clock in the gutter, the line, the ticket.
+ *
+ * With an end time the tick grows into a bar running the height of the card,
+ * and the start and end sit at its two ends — the departure-board reading of
+ * "this stretch of the day is spoken for". The bar spans the *card*, not a
+ * height proportional to the duration: this is a list, not an hour grid, and
+ * pretending otherwise would make a 30-minute coffee look like a 3-hour museum
+ * whenever the card happened to be tall. The length is stated in the chip; the
+ * bar only marks where a block starts and stops.
+ *
+ * The gutter collapses on phones, where the time chip on the card carries it.
  */
 function RailRow({
   activity,
@@ -176,17 +187,33 @@ function RailRow({
   activity: Tables<"activities">;
   children: React.ReactNode;
 }) {
+  const start = formatTime(activity.start_time);
+  const end = formatTime(activity.end_time);
+
   return (
     <div className="flex items-stretch gap-0">
-      <span className="tabular hidden w-14 shrink-0 pt-3 text-right text-xs font-medium text-muted-foreground sm:block">
-        {formatTime(activity.start_time)}
+      <span className="hidden w-14 shrink-0 flex-col justify-between py-3 text-right sm:flex">
+        <span className="tabular text-xs font-medium text-muted-foreground">
+          {start}
+        </span>
+        {end && (
+          <span className="tabular text-[0.6875rem] text-muted-foreground/60">
+            {end}
+          </span>
+        )}
       </span>
+
       <span
         aria-hidden
         className="relative mx-3 hidden w-px shrink-0 bg-border sm:block"
       >
-        <span className="absolute left-1/2 top-3.5 size-1.5 -translate-x-1/2 rounded-full bg-border ring-2 ring-background" />
+        {end ? (
+          <span className="absolute inset-y-3 left-1/2 w-[3px] -translate-x-1/2 rounded-full bg-muted-foreground/35" />
+        ) : (
+          <span className="absolute left-1/2 top-3.5 size-1.5 -translate-x-1/2 rounded-full bg-border ring-2 ring-background" />
+        )}
       </span>
+
       <div className="min-w-0 flex-1">{children}</div>
     </div>
   );
