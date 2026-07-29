@@ -606,6 +606,8 @@ flowchart LR
 | RLS implementation      | `SECURITY DEFINER` helpers in `private` schema + trigger guards + RPCs | Avoids policy recursion; RLS can't restrict columns; privileged flows stay narrow (§5.2) |
 | Signup profile creation | Trigger on`auth.users`, plus a one-off backfill                          | Clients can't insert profiles; no INSERT policy needed on`users`. The trigger only ever fires for *new* accounts, so `20260727160000` backfills any that predate it and makes the trigger `ON CONFLICT DO NOTHING` |
 | `create_trip` privilege | `SECURITY DEFINER` rather than invoker                                   | Its `trips` insert was refused with 42501 while satisfying the policy — see §5.4 below. Safe because the function assigns `owner_id` from `auth.uid()` itself |
+| Timeline drag scope, 2026-07-28 | Timed cards change day only; free reordering is the untimed tray | `move_activity()` renumbers by `start_time ASC NULLS LAST, sort_order`, and `compareActivities()` mirrors it — the clock wins. So a timed card dropped into an arbitrary slot re-sorts on the next read and visibly snaps back. Letting the drop clear `start_time` would mutate data nobody asked to change; a per-day manual-order mode needs schema Phase 1 does not have. Restricting the gesture is the honest option, and the two buckets were already on screen |
+| `move_activity` privilege, 2026-07-28 | Stays `SECURITY INVOKER`, but stops calling `private.*` | Its cross-trip guard called `private.day_trip_id()`, which failed with 42501 for `authenticated` — a policy expression may call into `private`, a function body invoked directly may not. `SECURITY DEFINER` would have bought the fix by discarding the RLS backstop; reading `trip_id` from `days` keeps it, because that read *is* the membership check (`20260728120000`) |
 | Metrics                 | SQL over own tables (v1)                                                   | Validation-scale; no analytics integration yet                                            |
 
 ---
@@ -683,10 +685,10 @@ Each one hard-codes the identity it acts for (`auth.uid()`), never taking it fro
 | 3 | `dashboard/` list + `createTrip` action (trip, owner membership, days in one transaction) | UC-03, UC-04 | 2 | Done — `create_trip` RPC |
 | 4 | `trips/[tripId]/settings`: `updateTrip` with day reconciliation, `deleteTrip` | UC-05, UC-06 | 3 | Done — dropping a planned day asks first (F2 AC5) |
 | 5 | `trips/[tripId]/timeline`: read days and activities; `createActivity`, `updateActivity`, `deleteActivity`, `setActivityStatus` | UC-14 to UC-17 | 3 | Done |
-| 6 | Drag and drop with `moveActivity` (day_id + sort_order) | UC-18 | 5 | **Remaining** — RPC and action done, no drag client |
+| 6 | Drag and drop with `moveActivity` (day_id + sort_order) | UC-18 | 5 | Done — dnd-kit, one context over all days. Fixing the RPC was part of it: see the decision log |
 | 7 | `trips/[tripId]/members`: roster, `createInvite`, `revokeInvite`, `updateMemberRole`, `removeMember`, `setAttendance`, `leaveTrip` | UC-07, UC-09 to UC-13 | 3 | Done |
 | 8 | `join/[token]` calling the `join_trip_by_invite` RPC, token preserved across the auth redirect | UC-08 | 2, 7 | Done |
-| 9 | Role pass: hide owner and editor controls for lower roles, and verify each blocked action also fails server-side | PRD §7 check 2 | 5, 7 | Not started |
+| 9 | Role pass: hide owner and editor controls for lower roles, and verify each blocked action also fails server-side | PRD §7 check 2 | 5, 7 | **In progress** — audit found no gaps: every mutating action guards with `requireTripRole`, and every control is gated in the UI. What was missing was proof. TC-C04 and TC-B16 now walk a real second member through an invite; TC-E08 to TC-E10 remain the gap |
 
 **Where each use case stands** — the checklist to verify against. Test cases per row are in `05-Test-Plan.md`.
 
@@ -702,7 +704,7 @@ Each one hard-codes the identity it acts for (`auth.uid()`), never taking it fro
 | UC-15 | Add activity | **Done** — appended to the end of its day, status `idea` | TC-C05 to TC-C08 |
 | UC-16 | Edit / delete activity | **Done** — editing cannot change `day_id`; that is UC-18 | TC-C10, TC-C11 |
 | UC-17 | Activity status | **Done** | TC-C09 |
-| UC-18 | Reorder / move | Action and `move_activity` RPC done; **no drag client yet** | TC-C12, TC-C13 |
+| UC-18 | Reorder / move | **Done** — pointer and keyboard, optimistic with rollback. Timed cards change day only; the tray reorders freely | TC-C12, TC-C13 |
 | UC-07 | Create invite link | **Done** — token left to `gen_random_uuid()` | TC-D04, TC-D05 |
 | UC-08 | Join by link | **Done** — `preview_invite` to show it, `join_trip_by_invite` to accept | TC-D06 to TC-D09 |
 | UC-09 | Revoke invite | **Done** — sets `revoked_at`, keeps the row | TC-D10 |
@@ -711,7 +713,9 @@ Each one hard-codes the identity it acts for (`auth.uid()`), never taking it fro
 | UC-12 | Attendance | **Done** — roster and "you" both from the session | TC-D01 to TC-D03, TC-D13 |
 | UC-13 | Leave trip | **Done** — organizer refused with an explanation | TC-D14, TC-D15 |
 
-> Phase 1 now has exactly two gaps: the drag-and-drop client for UC-18 (step 6) and the role pass (step 9). `lib/mock/fixtures.ts` is deleted — every read is against Postgres.
+> Phase 1 now has one gap: the role pass (step 9), and it is a verification gap rather than a code one — the audit for it found the guards and the gating already complete. `lib/mock/fixtures.ts` is deleted — every read is against Postgres.
+>
+> Step 6 is also the cautionary tale for step 9. `move_activity` had been "done" since `20260727150000` and had never once succeeded — no UI called it, and suite E only asserts that *anon* is refused, which the EXECUTE grant does by itself. A guard nothing exercises is a guard nobody has checked, which is exactly what step 9 is for.
 
 **Phase 1 exit criteria**
 

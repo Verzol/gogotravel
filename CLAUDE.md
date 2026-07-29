@@ -33,13 +33,14 @@ npm run test:e2e:ui   # interactive runner
 
 **Tests are Playwright end-to-end only — there is no unit test runner.** The suite mirrors `docs/05-Test-Plan.md`: every spec title begins with its case ID (`TC-B01 …`), and a custom reporter writes results back into the Google Sheet built from that plan. Setup lives in `docs/06-Test-Automation-Setup.md`.
 
-As of 2026-07-28: **31 of 105 checks pass, 66 are Blocked behind unbuilt features, 0 fail.** Suites C (timeline) and D (members) are entirely unbuilt, so passing coverage is concentrated in auth, trips, the anonymous API surface and the regression list. `docs/05-Test-Plan.md` §12 maps every section to its spec file.
+As of 2026-07-28: **36 of 105 checks pass, 0 fail**, and 7 more pass as soon as the editor login exists again — TC-A12 plus the suite-E rows that need a second account (TC-E04, E05, E11, E14, E15, E16). Suite B is covered through the settings flow (TC-B08 to TC-B12, which exercise `update_trip` and `trip_days_at_risk`), suite C has the two drag cases and the viewer read-only check, and suite D (members) is still unbuilt. `docs/05-Test-Plan.md` §12 maps every section to its spec file.
 
 Conventions worth keeping:
 
 - A case whose feature does not exist yet is `test.fixme()`, which reports as **Blocked** rather than a pass. Never make a Stub row green. Prefer a declared placeholder over an absent spec — a row with no spec at all sits on "Not Run", which is indistinguishable from "nobody tried".
 - Suite E asserts *authorization*, so a wrong RPC argument name (`PGRST202`, "function not found") would pass for the wrong reason. `RPC_ARGS` in `tests/api/permissions.spec.ts` mirrors the signatures in `supabase/migrations` and the specs fail loudly on `PGRST202` — update it when a signature changes.
 - **`signOut()` is global.** `supabase.auth.signOut()` revokes every refresh token the user holds, so a sign-out spec running in parallel destroys every other session for that account — and the victims fail as empty pages and missing menus, not as auth errors. TC-A12 runs as the *editor* for this reason. If browser specs start failing in clusters but pass alone, suspect this before the selectors (REG-11).
+- **The second account in a role spec is the viewer, never the editor.** `joinAs` in `tests/support/fixtures.ts` puts one account on a fixture trip as editor or viewer — roles are per trip, so one login covers both. It has to be the viewer login because TC-A12 signs the *editor* out, and a revoked refresh token turns an overlapping role spec into a 90-second hang on a login redirect (REG-11 again).
 - Test accounts are seeded by `scripts/seed-test-accounts.py`; GitHub secrets by `scripts/set-github-secrets.ps1`. Both are safe to re-run and fill in only what is missing. Supabase rate-limits confirmation emails to roughly two per hour, so seeding three accounts in one pass fails the third.
 
 Supabase (from `supabase/`, requires the Supabase CLI):
@@ -63,7 +64,7 @@ When adding a table, still add RLS policies in the same migration — keep them 
 
 **History worth knowing:** `trips`' INSERT policy once refused rows that satisfied it (42501). Rewriting the policies with a plain `auth.uid()` instead of `(SELECT auth.uid())` resolved it, and `create_trip()` is `SECURITY DEFINER` as a result — §5.4 has the reasoning. If a write ever fails with `42501` again, suspect the policy expression before suspecting the caller.
 
-**Migrations are phased to match `docs/03-Architecture.md` §8:** Phase 1 spans seven migrations (`20260727094000` spine → `20260727200000`); run `supabase migration list --linked` rather than assuming. Later phases (money/expenses, map/places, group loop/voting) are deferred — schema for those doesn't exist yet, so don't assume `places`, `expenses`, `votes`, or `comments` tables are present without checking migrations first.
+**Migrations are phased to match `docs/03-Architecture.md` §8:** Phase 1 spans eight migrations (`20260727094000` spine → `20260728120000`); run `supabase migration list --linked` rather than assuming. Later phases (money/expenses, map/places, group loop/voting) are deferred — schema for those doesn't exist yet, so don't assume `places`, `expenses`, `votes`, or `comments` tables are present without checking migrations first.
 
 **Frontend structure mirrors the data model**, under `frontend/app/`:
 - `(auth)/` — login/signup
