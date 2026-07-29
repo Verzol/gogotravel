@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import type { TripRole } from "@/lib/auth/roles";
 import { createClient } from "@/lib/supabase/server";
 import { describeCause } from "@/lib/forms";
+import { compareActivities } from "@/lib/timeline/reorder";
 import type { DayWithActivities, TripContext, TripSummary } from "@/lib/data/types";
 
 /**
@@ -117,19 +118,11 @@ export async function getTripDays(tripId: string): Promise<DayWithActivities[]> 
 }
 
 /**
- * Timed before untimed; then clock time; then sort_order.
+ * compareActivities lives in lib/timeline/reorder.ts, not here.
  *
- * public.move_activity() renumbers sort_order in this exact order, so a card
- * dropped at index N here is the row that ends up at index N there.
+ * The rail has to sort optimistically in the browser after a drop, and this
+ * module holds a Supabase client — so the comparator moved somewhere both
+ * sides can import. Re-exported because the ordering is a property of a day's
+ * reads as much as of a drag.
  */
-export function compareActivities(
-  a: { start_time: string | null; sort_order: number },
-  b: { start_time: string | null; sort_order: number },
-): number {
-  if (a.start_time && b.start_time) {
-    return a.start_time.localeCompare(b.start_time) || a.sort_order - b.sort_order;
-  }
-  if (a.start_time) return -1;
-  if (b.start_time) return 1;
-  return a.sort_order - b.sort_order;
-}
+export { compareActivities } from "@/lib/timeline/reorder";
