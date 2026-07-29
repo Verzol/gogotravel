@@ -1,11 +1,33 @@
+"use client";
+
+import { useDroppable } from "@dnd-kit/core";
+import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { Clock3, Plus } from "lucide-react";
 
 import { AddActivityDialog } from "@/components/timeline/add-activity-dialog";
-import { ActivityTicket } from "@/components/timeline/activity-ticket";
+import {
+  MovableTicket,
+  SortableTicket,
+} from "@/components/timeline/draggable-ticket";
 import { Button } from "@/components/ui/button";
 import type { DayWithActivities } from "@/lib/data/types";
-import { formatDayLabel, formatTime, formatWeekday } from "@/lib/format";
+import { formatTime } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import type { Tables } from "@/types/database";
+
+/** A day as a drop target. Prefixed so a day id is never mistaken for a card. */
+export const DAY_DROPPABLE_PREFIX = "day:";
+
+/**
+ * The day's two headings, formatted on the server.
+ *
+ * formatDayLabel and formatWeekday go through toLocaleDateString, and this
+ * component now runs in the browser too — where the locale is the viewer's, not
+ * the server's. Formatting here produced a hydration mismatch on every rail.
+ * The strings come down as text instead, which also keeps Intl out of the
+ * bundle.
+ */
+export type DayLabels = { label: string; weekday: string };
 
 /**
  * The day rail — the signature view.
@@ -15,14 +37,20 @@ import type { Tables } from "@/types/database";
  * Activities with no start_time sit in a tray beneath the rail, because
  * start_time is nullable and an unscheduled idea has no honest place on a
  * clock.
+ *
+ * That split is also why the two buckets drag differently: the tray is a
+ * SortableContext because its order is the stored one, while a timed card is
+ * only draggable — it can change days, but the clock places it there.
  */
 export function DayRail({
   day,
+  labels,
   index,
   tripId,
   canEdit,
 }: {
   day: DayWithActivities;
+  labels: DayLabels;
   index: number;
   tripId: string;
   canEdit: boolean;
@@ -31,17 +59,29 @@ export function DayRail({
   const untimed = day.activities.filter((a) => !a.start_time);
   const isEmpty = day.activities.length === 0;
 
+  const { setNodeRef, isOver } = useDroppable({
+    id: `${DAY_DROPPABLE_PREFIX}${day.id}`,
+    disabled: !canEdit,
+  });
+
   return (
-    <section aria-labelledby={`day-${day.id}`} className="scroll-mt-20">
+    <section
+      ref={setNodeRef}
+      aria-labelledby={`day-${day.id}`}
+      className={cn(
+        "scroll-mt-20 rounded-lg transition-colors",
+        isOver && "bg-accent/40 ring-1 ring-ring/40",
+      )}
+    >
       <header className="sticky top-14 z-20 -mx-4 flex items-baseline gap-3 border-b border-border bg-background/95 px-4 py-2 backdrop-blur">
         <span className="tabular rounded bg-muted px-1.5 py-0.5 text-[0.6875rem] font-medium uppercase tracking-wider text-muted-foreground">
           Day {index + 1}
         </span>
         <h3 id={`day-${day.id}`} className="font-display text-base font-semibold">
-          {formatDayLabel(day.date)}
+          {labels.label}
         </h3>
         <span className="hidden text-xs text-muted-foreground sm:inline">
-          {formatWeekday(day.date)}
+          {labels.weekday}
         </span>
       </header>
 
@@ -56,7 +96,7 @@ export function DayRail({
             <AddActivityDialog
               tripId={tripId}
               dayId={day.id}
-              dayLabel={formatDayLabel(day.date)}
+              dayLabel={labels.label}
               trigger={
                 <Button variant="outline" size="sm" className="mt-3">
                   <Plus className="size-4" aria-hidden />
@@ -70,8 +110,9 @@ export function DayRail({
         <div className="mt-3 grid gap-2.5">
           {timed.map((activity) => (
             <RailRow key={activity.id} activity={activity}>
-              <ActivityTicket
+              <MovableTicket
                 activity={activity}
+                dayId={day.id}
                 tripId={tripId}
                 canEdit={canEdit}
               />
@@ -84,14 +125,20 @@ export function DayRail({
                 <Clock3 className="size-3.5" aria-hidden />
                 No time set
               </p>
-              {untimed.map((activity) => (
-                <ActivityTicket
-                  key={activity.id}
-                  activity={activity}
-                  tripId={tripId}
-                  canEdit={canEdit}
-                />
-              ))}
+              <SortableContext
+                items={untimed.map((a) => a.id)}
+                strategy={verticalListSortingStrategy}
+              >
+                {untimed.map((activity) => (
+                  <SortableTicket
+                    key={activity.id}
+                    activity={activity}
+                    dayId={day.id}
+                    tripId={tripId}
+                    canEdit={canEdit}
+                  />
+                ))}
+              </SortableContext>
             </div>
           )}
         </div>
@@ -101,7 +148,7 @@ export function DayRail({
         <AddActivityDialog
           tripId={tripId}
           dayId={day.id}
-          dayLabel={formatDayLabel(day.date)}
+          dayLabel={labels.label}
           trigger={
             <Button
               variant="ghost"

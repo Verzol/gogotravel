@@ -172,14 +172,28 @@ export async function setActivityStatus(
  * Called with the destination day and the new position. Concurrent reorders
  * are last-write-wins on sort_order, by design — a dropped card should never
  * block on a conflict dialog.
+ *
+ * The one action here taking an object rather than a FormData: a drop has no
+ * form behind it. It is validated all the same — a server action is a public
+ * endpoint whatever calls it, and `toIndex` reaches a SQL function.
  */
+const moveFields = z.object({
+  tripId: z.string().min(1),
+  activityId: z.string().min(1),
+  toDayId: z.string().min(1),
+  toIndex: z.number().int().min(0),
+});
+
 export async function moveActivity(input: {
   tripId: string;
   activityId: string;
   toDayId: string;
   toIndex: number;
 }): Promise<FormState> {
-  const auth = await requireTripRole(input.tripId, ["owner", "editor"]);
+  const parsed = moveFields.safeParse(input);
+  if (!parsed.success) return actionFailed("moveActivity", parsed.error);
+
+  const auth = await requireTripRole(parsed.data.tripId, ["owner", "editor"]);
   if (!auth.ok) return auth.state;
 
   const supabase = await createClient();
@@ -188,13 +202,13 @@ export async function moveActivity(input: {
   // single transaction, or a failure between them strands the card in a day
   // whose ordering no longer includes it.
   const { error } = await supabase.rpc("move_activity", {
-    p_activity_id: input.activityId,
-    p_to_day_id: input.toDayId,
-    p_to_index: input.toIndex,
+    p_activity_id: parsed.data.activityId,
+    p_to_day_id: parsed.data.toDayId,
+    p_to_index: parsed.data.toIndex,
   });
 
   if (error) return actionFailed("moveActivity", error);
 
-  revalidatePath(`/trips/${input.tripId}/timeline`);
+  revalidatePath(`/trips/${parsed.data.tripId}/timeline`);
   return { ok: true };
 }

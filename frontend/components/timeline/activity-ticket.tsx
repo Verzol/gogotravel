@@ -1,3 +1,5 @@
+"use client";
+
 import { StatusBadge, StatusStub } from "@/components/shared/status-badge";
 import { ActivityMenu } from "@/components/timeline/activity-menu";
 import {
@@ -14,15 +16,20 @@ import type { Tables } from "@/types/database";
  *
  * The coloured stub on the left edge carries status, so a day can be read at a
  * glance without stopping to parse badges.
+ *
+ * `handle` is the drag grip, passed in rather than built here: whether a card
+ * can be picked up — and how — is the rail's business (see draggable-ticket).
  */
 export function ActivityTicket({
   activity,
   tripId,
   canEdit,
+  handle,
 }: {
   activity: Tables<"activities">;
   tripId: string;
   canEdit: boolean;
+  handle?: React.ReactNode;
 }) {
   const status = activity.status as ActivityStatus;
   const time = formatTime(activity.start_time);
@@ -30,12 +37,15 @@ export function ActivityTicket({
 
   return (
     <article
+      data-testid="activity-ticket"
+      data-activity-id={activity.id}
       className={cn(
         "relative flex items-start gap-3 rounded-lg border border-border bg-card py-2.5 pl-4 pr-2 shadow-xs transition-colors",
         status === "idea" && "bg-card/60",
       )}
     >
       <StatusStub status={status} />
+      {handle}
 
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">

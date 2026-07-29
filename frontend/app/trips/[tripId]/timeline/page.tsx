@@ -2,10 +2,11 @@ import type { Metadata } from "next";
 import { CalendarRange, Eye } from "lucide-react";
 
 import { EmptyState } from "@/components/shared/empty-state";
-import { DayRail } from "@/components/timeline/day-rail";
+import { TimelineBoard } from "@/components/timeline/timeline-board";
 import { ButtonLink } from "@/components/ui/button";
 import { canEdit as canEditRole, canManageTrip } from "@/lib/auth/roles";
 import { getTripContext, getTripDays } from "@/lib/data/trips";
+import { formatDayLabel, formatWeekday } from "@/lib/format";
 
 export const metadata: Metadata = { title: "Timeline" };
 
@@ -52,15 +53,22 @@ export default async function TimelinePage({
         </p>
       )}
 
-      {days.map((day, index) => (
-        <DayRail
-          key={day.id}
-          day={day}
-          index={index}
-          tripId={tripId}
-          canEdit={canEdit}
-        />
-      ))}
+      {/* The rail is a client component from here down: dragging a card to
+          another day needs one drag context spanning all of them. The reads
+          stay on the server, and so does date formatting — toLocaleDateString
+          in the browser resolves to the viewer's locale and would not match the
+          markup it is hydrating. */}
+      <TimelineBoard
+        days={days}
+        labels={Object.fromEntries(
+          days.map((day) => [
+            day.id,
+            { label: formatDayLabel(day.date), weekday: formatWeekday(day.date) },
+          ]),
+        )}
+        tripId={tripId}
+        canEdit={canEdit}
+      />
     </div>
   );
 }
