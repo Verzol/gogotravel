@@ -106,13 +106,15 @@ const COL = {
   sub: 3,
   status: 4,
   priority: 5,
-  uc: 6,
-  verified: 7,
-  notes: 8,
+  effort: 6,
+  depends: 7,
+  uc: 8,
+  verified: 9,
+  notes: 10,
 };
 
-const COLUMN_WIDTHS = [110, 140, 160, 300, 130, 80, 90, 150, 340];
-const WRAP_COLUMNS = [COL.sub, COL.notes];
+const COLUMN_WIDTHS = [110, 140, 160, 300, 130, 80, 70, 190, 90, 150, 340];
+const WRAP_COLUMNS = [COL.sub, COL.depends, COL.notes];
 const FONT_FAMILY = "Inter";
 const BODY_FONT_SIZE = 11;
 const HEADER_FONT_SIZE = 11;
@@ -290,6 +292,17 @@ function buildFormatRequests(sheetId, header, filled) {
         fields: "userEnteredFormat(textFormat,horizontalAlignment)",
       },
     });
+  });
+
+  // Effort column: centered so S/M/L reads as a column of sizes. Deliberately
+  // uncolored — coloring it would compete with Status for the same glance, and
+  // Status is the one people scan for.
+  requests.push({
+    repeatCell: {
+      range: { sheetId, startRowIndex: 1, endRowIndex: numRows, startColumnIndex: COL.effort, endColumnIndex: COL.effort + 1 },
+      cell: { userEnteredFormat: { horizontalAlignment: "CENTER" } },
+      fields: "userEnteredFormat.horizontalAlignment",
+    },
   });
 
   // Thin borders over the whole table so it reads as a grid, not a value dump.
