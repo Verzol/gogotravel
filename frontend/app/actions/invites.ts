@@ -18,8 +18,16 @@ import { actionFailed, parseForm, type FormState } from "@/lib/forms";
 const createInviteSchema = z.object({
   tripId: z.string().min(1),
   role: z.enum(["editor", "viewer"]),
-  /** Empty means the link never expires. */
-  expiresInDays: z.coerce.number().int().min(1).max(365).optional(),
+  /**
+   * Empty means the link never expires. The `""` branch is load-bearing: the
+   * "Never" option in the form posts an empty string, and `z.coerce.number()`
+   * turns that into 0 and fails `.min(1)` rather than falling through to
+   * `.optional()`, which only covers a missing key.
+   */
+  expiresInDays: z.union([
+    z.literal(""),
+    z.coerce.number().int().min(1, "Pick how long the link lasts.").max(365),
+  ]).optional(),
 });
 
 const DAY_MS = 86_400_000;

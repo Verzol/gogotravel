@@ -25,45 +25,36 @@ The code is. The repository is not, yet. Verified 2026-07-29:
 | `supabase migration list --linked` | all 11 Phase 1 migrations applied on the cloud project |
 | Playwright suite | see §1.2 |
 
-### 1.1 The one thing blocking the handoff
+### 1.1 The thing that used to block the handoff — resolved
 
-About 50 files are uncommitted, and three of them are migrations. Everything
-built on 2026-07-28 and 07-29 exists only on the owner's disk: the Overview
-page, the dashboard rework, the unscheduled pool, activity times, the edit and
-delete dialogs, the pointer-cursor fix, the docs updates, and all of
-`frontend/scripts/`.
+**Closed 2026-08-03.** For a while the repository did not describe the database
+it was connected to: about 50 files were uncommitted and three of them were
+migrations that had already been applied to the cloud. A fresh clone would have
+had `activities.day_id` NOT NULL in its history and nullable in the cloud, with
+nothing erroring — the schema simply lied.
 
-The three untracked migrations are the dangerous part:
-
-```
-supabase/migrations/20260729090000_activities_unscheduled_pool.sql
-supabase/migrations/20260729140000_activity_end_time.sql
-supabase/migrations/20260729160000_drop_day_trip_id.sql
-```
-
-All three are already applied to the cloud database. A fresh clone today
-therefore gives you a `supabase/migrations/` directory that does not describe
-the database you are connected to: `activities.day_id` is nullable in the cloud
-and NOT NULL in the repo's history, and `end_time` exists in one and not the
-other. Nothing errors. The schema simply lies. Commit and push before anyone
-clones.
-
-`origin/main` already contains everything through PR #2, and the local branch
-`phase1-build-and-test-infra` is fully merged and adds nothing, so this is one
-commit and one PR away from done rather than a merge problem.
+That work is now merged into `origin/main` through PR #4, and
+`supabase migration list --linked` shows every local migration with a remote
+counterpart. Left here because the failure mode is worth recognising, not
+because there is anything to do.
 
 ### 1.2 Test suite
 
 The suite is Playwright end to end only. There is no unit runner. The full run
-on 2026-07-29 was 73 of 118 passing, 0 failing, 45 skipped. The remainder are
+on 2026-08-03 was 76 of 119 passing, 0 failing, 43 skipped. The remainder are
 not failures:
 
 - Blocked on purpose: `test.fixme` rows for features that do not exist yet. A
   Stub row must never be made green (`docs/05-Test-Plan.md` §12).
 - Skipped for want of fixture ids: six suite-E rows (TC-E04/E05/E06/E07/E14/E17)
   need `E2E_TRIP_ID`, `E2E_DAY_ID` and `E2E_VIEWER_MEMBER_ROW_ID`. Setting those
-  four values takes the suite to roughly 79 of 118 without writing any code, and
+  four values takes the suite to roughly 82 of 119 without writing any code, and
   it is deliberately left undone (§2).
+
+**Workers are capped at two**, and the cap has to come down every time suite D
+grows — four originally, three on 2026-07-29, two on 2026-08-03. Each row there
+drives two browsers through one dev server. The symptom of setting it too high
+is one spec dying per run, never the same one twice, all of them green alone.
 
 That run also caught a flake worth knowing about, because the same shape will
 come back. TC-B21 asserted `expect(hero).not.toContainText("Already home")`.
@@ -76,28 +67,32 @@ be absent tests timing rather than behaviour.
 
 ### 1.3 Known gaps inside Phase 1
 
-Read these before assuming you have found a bug. All four are recorded in the
-Scope sheet with the same wording.
+All four gaps listed here on 2026-07-29 were closed on 2026-08-03. Kept as a
+record of what the answers turned out to be, because two of them were not what
+the question assumed.
 
-1. Invite link expiry is built but not wired. `createInvite()` accepts
-   `expiresInDays`, but `invite-panel.tsx` renders no control for it, so an
-   expiring link cannot be made through the UI. TC-D05 and TC-D08 stay Blocked
-   because of it. Roughly 30 minutes of work, mostly UI.
-2. Clearing an activity time is built but not wired. The control exists in
-   `activity-time-chip.tsx`; TC-C21 is still a `test.fixme`.
-3. "Hasn't answered yet" is not representable. `trip_members.attendance` is
-   `NOT NULL DEFAULT 'going'`, so everyone counts as going the moment they join,
-   and Overview therefore ships with no "waiting on N people" nudge. Fixing it
-   means either a nullable attendance or a fourth state, plus a decision about
-   how Phase 2 expense splits should treat an unanswered member. Settle that
-   question before changing the column.
-4. The not-found boundary defect. `getTripContext()` runs in
-   `app/trips/[tripId]/layout.tsx`, and `notFound()` thrown from a *layout*
-   bubbles past the sibling `not-found.tsx` to the framework's bare 404. Thrown
-   from a *page* it renders normally, which TC-B16 proves. Nothing leaks, since
-   an unknown trip and a trip you were removed from both 404 and stay
-   indistinguishable, but the friendly explanation is lost. The fix is to move
-   the membership check out of the layout.
+1. **Invite link expiry** — done. The server already accepted `expiresInDays`;
+   the panel now has a Never/7/30 select. The catch was the schema: "Never"
+   posts an empty string, `z.coerce.number()` makes that 0 and rejects it, and
+   `.optional()` does not help because it only covers a *missing* key.
+2. **Clearing an activity time** — the gap did not exist. `clear()` in
+   `activity-time-chip.tsx` has always posted empty times to `setActivityTime`,
+   which nulls both and answers "Time cleared." Only the spec was missing;
+   TC-C21 now covers it. The Scope row saying "built not wired" was wrong.
+3. **"Hasn't answered yet"** — done, as a nullable column rather than a fourth
+   state (`20260803090000`). A joiner starts NULL; whoever creates the trip
+   still starts 'going'. Answering is one-way. Overview's "waiting on N people"
+   nudge is built on it, and Phase 2 splits must exclude an unanswered member
+   rather than assume them in.
+4. **The not-found boundary** — fixed, but not by the fix this list proposed.
+   Moving the membership check into each page reaches the nested boundary and
+   then answers **200**, because the trip layout renders and commits the
+   response before the page throws. Putting a boundary one segment up at
+   `app/trips/not-found.tsx` is not reached at all — a layout's `notFound()` is
+   caught by the **root** boundary and nothing between. So the gate stayed in
+   the layout and `not-found.tsx` moved to `app/`, where it tells the trip case
+   apart by pathname. TC-B17 asserts status *and* copy now, because each was
+   broken once while getting the other right.
 
 ---
 
@@ -267,13 +262,11 @@ missing.
 
 ### Then, the work in the order it is worth doing
 
-1. Fixture ids and the two built-but-not-wired controls. Half a day, and it
-   takes the suite from 73 to about 82 without designing anything. It also
-   walks you through the invite panel and the timeline, which is the fastest way
-   to learn the codebase.
-2. The not-found defect (§1.3, item 4). Small and self-contained, and it touches
-   the trip layout, which you need to understand anyway.
-3. Phase 2, Budget and Settlement. The real work. Start with
+1. The four suite-E fixture ids (§1.2). No code, and it is the only thing left
+   between the suite and roughly 82 of 119. Everything else on this list as of
+   2026-07-29 — the two "built but not wired" controls and the not-found
+   defect — is done; see §1.3 for what each one actually turned out to be.
+2. Phase 2, Budget and Settlement. The real work. Start with
    `docs/03-Architecture.md` §6.3, which has the algorithm: balance = paid −
    owed shares, then greedy minimal-transaction settlement.
    `frontend/lib/settlement.ts` is stubbed and unused, and that stub is where

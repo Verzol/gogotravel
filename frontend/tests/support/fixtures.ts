@@ -117,9 +117,12 @@ export async function createInviteLink(
   ownerPage: Page,
   tripId: string,
   role: "editor" | "viewer",
+  /** "" is the panel's "Never" option, which is also its default. */
+  expiresInDays: "" | "7" | "30" = "",
 ): Promise<string> {
   await ownerPage.goto(`/trips/${tripId}/members`);
   await ownerPage.getByLabel("Role").selectOption(role);
+  await ownerPage.getByLabel("Expires").selectOption(expiresInDays);
   await ownerPage.getByRole("button", { name: "Create link" }).click();
 
   // The panel prints the path rather than a full URL, and prints the newest

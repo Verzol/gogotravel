@@ -13,7 +13,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   canLeaveTrip,
   canManageTrip,
-  type Attendance,
+  toAttendance,
   type TripRole,
 } from "@/lib/auth/roles";
 import { displayNameOf, initialsOf } from "@/lib/auth/display";
@@ -46,7 +46,7 @@ export default async function MembersPage({
           {me && (
             <AttendanceControl
               tripId={tripId}
-              attendance={me.attendance as Attendance}
+              attendance={toAttendance(me.attendance)}
             />
           )}
         </div>
@@ -78,7 +78,7 @@ export default async function MembersPage({
                       </span>
                     )}
                   </p>
-                  <AttendanceLabel attendance={member.attendance as Attendance} />
+                  <AttendanceLabel attendance={toAttendance(member.attendance)} />
                 </div>
 
                 <RoleBadge role={memberRole} />

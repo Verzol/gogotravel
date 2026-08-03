@@ -194,7 +194,7 @@ export type Database = {
       }
       trip_members: {
         Row: {
-          attendance: string
+          attendance: string | null
           created_at: string
           id: string
           role: string
@@ -202,7 +202,7 @@ export type Database = {
           user_id: string
         }
         Insert: {
-          attendance?: string
+          attendance?: string | null
           created_at?: string
           id?: string
           role: string
@@ -210,7 +210,7 @@ export type Database = {
           user_id: string
         }
         Update: {
-          attendance?: string
+          attendance?: string | null
           created_at?: string
           id?: string
           role?: string
@@ -335,11 +335,7 @@ export type Database = {
       }
       join_trip_by_invite: { Args: { p_token: string }; Returns: string }
       move_activity: {
-        Args: {
-          p_activity_id: string
-          p_to_day_id: string | null
-          p_to_index: number
-        }
+        Args: { p_activity_id: string; p_to_day_id: string; p_to_index: number }
         Returns: undefined
       }
       preview_invite: {

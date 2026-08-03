@@ -102,6 +102,9 @@ export async function removeMember(
   return { ok: true, message: "Member removed." };
 }
 
+// No "unanswered" here on purpose: the column is nullable so a member can
+// start without an answer, but answering is one-way — there is nothing useful
+// in letting someone take their answer back.
 const attendanceSchema = z.object({
   tripId: z.string().min(1),
   attendance: z.enum(["going", "maybe", "no"]),
@@ -135,6 +138,8 @@ export async function setAttendance(
   if (error) return actionFailed("setAttendance", error);
 
   revalidatePath(`/trips/${parsed.data.tripId}/members`);
+  // Overview counts how many people have not answered, so it goes stale too.
+  revalidatePath(`/trips/${parsed.data.tripId}`);
   return { ok: true, message: "Attendance updated." };
 }
 

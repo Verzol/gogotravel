@@ -12,7 +12,18 @@ import { SectionLabel } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { INVITABLE_ROLES, ROLE_LABELS } from "@/lib/auth/roles";
 import type { InviteWithState } from "@/lib/data/types";
+import { formatShortDate } from "@/lib/format";
 import { idleState } from "@/lib/forms";
+
+/**
+ * Deliberately three choices, not a day picker. A link that outlives the trip
+ * is the failure case worth preventing; the exact hour is nobody's decision.
+ */
+const EXPIRY_OPTIONS = [
+  { label: "Never", value: "" },
+  { label: "7 days", value: "7" },
+  { label: "30 days", value: "30" },
+];
 
 const STATE_COPY: Record<InviteWithState["state"], string> = {
   live: "Active",
@@ -51,6 +62,17 @@ export function InvitePanel({
             {INVITABLE_ROLES.map((r) => (
               <option key={r} value={r}>
                 {ROLE_LABELS[r]}
+              </option>
+            ))}
+          </SelectInput>
+        </Field>
+        <Field name="expiresInDays" label="Expires" className="w-36">
+          {/* "Never" posts an empty string, which the action's schema accepts
+              as "no expiry" — see createInviteSchema. */}
+          <SelectInput id="expiresInDays" name="expiresInDays" defaultValue="">
+            {EXPIRY_OPTIONS.map((option) => (
+              <option key={option.label} value={option.value}>
+                {option.label}
               </option>
             ))}
           </SelectInput>
@@ -126,6 +148,18 @@ function InviteRow({
       >
         {STATE_COPY[invite.state]}
       </span>
+
+      {isLive && invite.expires_at && (
+        // Only on a live link: once it has expired or been revoked the state
+        // above already says everything, and a date next to "Expired" reads as
+        // a second, contradictory status.
+        <span
+          data-testid="invite-expiry"
+          className="text-[0.6875rem] text-muted-foreground"
+        >
+          {`Expires ${formatShortDate(invite.expires_at.slice(0, 10))}`}
+        </span>
+      )}
 
       {isLive && (
         <>

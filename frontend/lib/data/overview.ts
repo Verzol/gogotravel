@@ -30,6 +30,13 @@ export type PlanProgress = {
   totalActivities: number;
   /** Ideas captured with no day yet. */
   unscheduled: number;
+  /**
+   * Members who joined and never said whether they are coming — a null
+   * `attendance`. This is the one number on the page that asks for something
+   * rather than summarising, and it was not computable before
+   * 20260803090000_attendance_nullable.sql, when everyone defaulted to 'going'.
+   */
+  awaiting: number;
 };
 
 export type RecentEntry = {
@@ -53,20 +60,31 @@ export async function getTripOverview(tripId: string): Promise<TripOverview> {
   const supabase = await createClient();
   const user = await getUser();
 
-  const [{ data: days, error: dayError }, { data: activities, error: actError }] =
-    await Promise.all([
-      supabase.from("days").select("id").eq("trip_id", tripId),
-      supabase
-        .from("activities")
-        .select("id, title, status, day_id, created_at, created_by")
-        .eq("trip_id", tripId),
-    ]);
+  const [
+    { data: days, error: dayError },
+    { data: activities, error: actError },
+    { data: members, error: memberError },
+  ] = await Promise.all([
+    supabase.from("days").select("id").eq("trip_id", tripId),
+    supabase
+      .from("activities")
+      .select("id, title, status, day_id, created_at, created_by")
+      .eq("trip_id", tripId),
+    // One roster read serves two answers: who is still to reply, and the names
+    // the recent list puts against each entry.
+    supabase
+      .from("trip_members")
+      .select("id, user_id, attendance, created_at, user:users(*)")
+      .eq("trip_id", tripId),
+  ]);
 
   if (dayError) console.error("[data:getTripOverview:days]", describeCause(dayError));
   if (actError) console.error("[data:getTripOverview:activities]", describeCause(actError));
+  if (memberError) console.error("[data:getTripOverview:members]", describeCause(memberError));
 
   const allDays = days ?? [];
   const allActivities = activities ?? [];
+  const allMembers = members ?? [];
 
   // Counted in JS rather than asked of PostgREST: the numbers all come off one
   // already-fetched list, and a per-count round trip to Singapore for each
@@ -81,9 +99,10 @@ export async function getTripOverview(tripId: string): Promise<TripOverview> {
     ideas: allActivities.filter((a) => a.status === "idea").length,
     totalActivities: allActivities.length,
     unscheduled: allActivities.filter((a) => a.day_id === null).length,
+    awaiting: allMembers.filter((m) => m.attendance === null).length,
   };
 
-  const recent = await buildRecent(tripId, allActivities, user?.id ?? null);
+  const recent = buildRecent(allMembers, allActivities, user?.id ?? null);
 
   return { progress, recent };
 }
@@ -93,22 +112,19 @@ type ActivityRow = Pick<
   "id" | "title" | "created_at" | "created_by"
 >;
 
-async function buildRecent(
-  tripId: string,
+// `user` stays untyped here: it is a PostgREST embed, and the cast below is
+// the same one this code has always made.
+type MemberRow = Pick<Tables<"trip_members">, "id" | "user_id" | "created_at"> & {
+  user: unknown;
+};
+
+function buildRecent(
+  members: MemberRow[],
   activities: ActivityRow[],
   viewerId: string | null,
-): Promise<RecentEntry[]> {
-  const supabase = await createClient();
-
-  const { data: members, error } = await supabase
-    .from("trip_members")
-    .select("id, user_id, created_at, user:users(*)")
-    .eq("trip_id", tripId);
-
-  if (error) console.error("[data:getTripOverview:members]", describeCause(error));
-
+): RecentEntry[] {
   const nameById = new Map<string, string>();
-  for (const member of members ?? []) {
+  for (const member of members) {
     const profile = member.user as Tables<"users"> | null;
     if (!profile) continue;
     // "You added Chợ Đông Ba" reads better than your own name, and it is the
@@ -130,7 +146,7 @@ async function buildRecent(
       who: activity.created_by ? (nameById.get(activity.created_by) ?? null) : null,
       at: activity.created_at,
     })),
-    ...(members ?? []).map((member) => ({
+    ...members.map((member) => ({
       kind: "member" as const,
       id: member.id,
       what: "joined the trip",

@@ -1,10 +1,12 @@
 import {
   ATTENDANCE_LABELS,
+  ATTENDANCE_UNANSWERED,
   CATEGORY_LABELS,
   ROLE_LABELS,
   STATUS_LABELS,
   type ActivityStatus,
   type Attendance,
+  type AttendanceAnswer,
   type Category,
   type TripRole,
 } from "@/lib/auth/roles";
@@ -168,13 +170,25 @@ const ATTENDANCE_STYLES: Record<Attendance, string> = {
   no: "text-muted-foreground line-through decoration-1",
 };
 
+/**
+ * `null` is "hasn't answered yet". It gets its own muted, italic treatment
+ * rather than a fourth colour: it is the absence of an answer, not an answer.
+ */
 export function AttendanceLabel({
   attendance,
   className,
 }: {
-  attendance: Attendance;
+  attendance: AttendanceAnswer;
   className?: string;
 }) {
+  if (attendance === null) {
+    return (
+      <span className={cn("text-xs font-medium italic text-muted-foreground", className)}>
+        {ATTENDANCE_UNANSWERED}
+      </span>
+    );
+  }
+
   return (
     <span className={cn("text-xs font-medium", ATTENDANCE_STYLES[attendance], className)}>
       {ATTENDANCE_LABELS[attendance]}
