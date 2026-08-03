@@ -315,7 +315,34 @@ test.describe("timeline", () => {
     }
   });
 
-  test.fixme("TC-C21 clearing the start time clears the end", async () => {});
+  test("TC-C21 clearing the start time clears the end", async ({ page }) => {
+    test.slow();
+    const trip = await createTrip(page, "Clear time");
+
+    try {
+      await addTimedActivity(page, 0, "Đại Nội", "09:00", "11:30");
+
+      const card = page.locator(TICKET, { hasText: "Đại Nội" });
+      await expect(card.getByText("09:00 – 11:30")).toBeVisible();
+
+      // "Clear time" only appears on a card that has one — an untimed card
+      // offers Cancel in the same slot.
+      await card.getByRole("button", { name: /Change the time for/ }).click();
+      await page.getByRole("button", { name: "Clear time" }).click();
+
+      // Both go, not just the start: end_time without a start is not a state
+      // the CHECK constraint allows, so the action nulls the pair.
+      await expect(card.getByText("09:00 – 11:30")).toHaveCount(0);
+      await expect(card.getByText("11:30")).toHaveCount(0);
+      await expect(card.getByRole("button", { name: /Set a time for/ })).toBeVisible();
+
+      await page.reload();
+      const after = page.locator(TICKET, { hasText: "Đại Nội" });
+      await expect(after.getByRole("button", { name: /Set a time for/ })).toBeVisible();
+    } finally {
+      await deleteTrip(page, trip.id, trip.name);
+    }
+  });
 });
 
 /**

@@ -269,7 +269,12 @@ export async function moveActivity(input: {
   // whose ordering no longer includes it.
   const { error } = await supabase.rpc("move_activity", {
     p_activity_id: parsed.data.activityId,
-    p_to_day_id: parsed.data.toDayId,
+    // A null day returns the card to the unscheduled pool, which
+    // move_activity handles explicitly (20260729090000). The generated types
+    // say `string` because every Postgres function argument is nullable and
+    // the generator has no way to say so — the cast is the type being wrong,
+    // not the call.
+    p_to_day_id: parsed.data.toDayId as string,
     p_to_index: parsed.data.toIndex,
   });
 

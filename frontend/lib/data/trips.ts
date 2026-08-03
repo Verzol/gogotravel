@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { notFound } from "next/navigation";
 
 import type { TripRole } from "@/lib/auth/roles";
@@ -52,15 +53,15 @@ export async function listTrips(): Promise<TripSummary[]> {
 }
 
 /**
- * A trip plus the viewer's role and the roster.
- *
- * Calls notFound() when the trip does not exist *or* the viewer is not a
- * member — a denial should be invisible, not a 403 that confirms the trip is
- * real (docs/03-Architecture.md §5).
+ * The read behind getTripContext, wrapped in React's `cache()` so the layout
+ * and the page it wraps share one result. Both call it on every trip screen,
+ * and before this they each issued the same two queries.
  */
-export async function getTripContext(tripId: string): Promise<TripContext> {
+const loadTripContext = cache(async function loadTripContext(
+  tripId: string,
+): Promise<TripContext | null> {
   const user = await getUser();
-  if (!user) notFound();
+  if (!user) return null;
 
   const supabase = await createClient();
   const [{ data: trip, error: tripError }, { data: members, error: memberError }] =
@@ -83,13 +84,32 @@ export async function getTripContext(tripId: string): Promise<TripContext> {
   // private.is_trip_member() — so this one branch covers "no such trip",
   // "not a member" and a malformed id alike.
   const mine = members?.find((m) => m.user_id === user.id);
-  if (!trip || !members || !mine) notFound();
+  if (!trip || !members || !mine) return null;
 
   return {
     trip,
     role: mine.role as TripRole,
     members,
   };
+});
+
+/**
+ * A trip plus the viewer's role and the roster, or a 404.
+ *
+ * A denial should be invisible, not a 403 that confirms the trip is real
+ * (docs/03-Architecture.md §5).
+ *
+ * The trip layout calls this, and the 404 boundary it lands on is
+ * app/trips/not-found.tsx rather than app/trips/[tripId]/not-found.tsx.
+ * `notFound()` thrown by a layout is not caught by that layout's own sibling
+ * boundary, so the file has to sit one segment up. Gating in a page instead
+ * would reach the sibling boundary but answer **200**: the layout above it
+ * renders first and commits the response before the page ever throws.
+ */
+export async function getTripContext(tripId: string): Promise<TripContext> {
+  const context = await loadTripContext(tripId);
+  if (!context) notFound();
+  return context;
 }
 
 /**

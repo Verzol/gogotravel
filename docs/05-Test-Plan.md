@@ -172,7 +172,7 @@ Pass it as `-H "Authorization: Bearer $TOKEN"` alongside `-H "apikey: $ANON_KEY"
 | TC-C18 | UC-18b | An untimed activity on a day | Press its time chip | The picker opens seeded with the end of that day's latest activity | Ready |
 | TC-C19 | UC-18b | The picker is open with a start time | Press a quick duration (`+2h`) | The end time fills; the card shows the range after saving | Ready |
 | TC-C20 | UC-18b | Two activities whose times overlap | Set the second into the first's range | A warning names the clash; saving is still allowed (a group can split up) | Ready |
-| TC-C21 | UC-18b | A timed activity | Press the chip, then "Clear time" | Both times clear and the card returns to the untimed tray | **Stub** — the control exists, no spec yet |
+| TC-C21 | UC-18b | A timed activity | Press the chip, then "Clear time" | Both times clear and the card returns to the untimed tray | Ready. The control was wired all along — `clear()` in `activity-time-chip.tsx` posts empty times to `setActivityTime`, which nulls the pair. Only the spec was missing |
 
 ---
 
@@ -184,10 +184,10 @@ Pass it as `-H "Authorization: Bearer $TOKEN"` alongside `-H "apikey: $ANON_KEY"
 | TC-D02 | AC6 | Signed in as a member | Open Members | Your own row is marked "you" and the attendance control appears | Ready |
 | TC-D03 | AC7 | Organizer | Open Members | The row-actions menu must **not** appear on your own row, and posting the form against it is refused server-side | Ready |
 | TC-D04 | AC1 · UC-07 | Organizer | Generate an invite link for "editor" | A row appears with a copyable link carrying a fresh token | Ready |
-| TC-D05 | AC1 | Organizer | Generate with a 7-day expiry | The link shows its expiry and stops working after it | Ready |
+| TC-D05 | AC1 | Organizer | Generate with a 7-day expiry | The link shows its expiry, and a link with no expiry shows none | Ready. The spec covers the half that can be seen today; "stops working after it" is TC-D08 |
 | TC-D06 | AC2 · UC-08 | Valid link, signed out | Open the link | Bounced to login carrying the token, and after signing in the join completes | Ready |
 | TC-D07 | AC3 | Revoked link | Open it | "This invite was revoked", nobody is added | Ready |
-| TC-D08 | AC3 | Expired link | Open it | Says expired, nobody is added | Ready |
+| TC-D08 | AC3 | Expired link | Open it | Says expired, nobody is added | **Stub.** The panel can now mint expiring links, but the shortest is 7 days and nothing ages one inside a run. Belongs in suite E against a seeded row: what needs proving is `withState()` and `preview_invite()` comparing `expires_at` to NOW(), not the UI |
 | TC-D09 | AC3 | Existing member | Reopen a valid link | No-op; offers to open the trip. No duplicate membership row | Ready |
 | TC-D10 | AC1 · UC-09 | Organizer | Revoke a link | The row shows "revoked"; the row is kept, not deleted | Ready |
 | TC-D11 | AC4 · UC-10 | Organizer | Change a member editor → viewer | The badge updates; that member loses edit controls on reload | Ready |
@@ -196,6 +196,7 @@ Pass it as `-H "Authorization: Bearer $TOKEN"` alongside `-H "apikey: $ANON_KEY"
 | TC-D14 | AC5 · UC-13 | Editor or viewer | Leave the trip | Redirected to the dashboard; the trip is gone from the list | Ready |
 | TC-D15 | AC5 note 2 | Organizer | Attempt to leave | Refused: "A trip always needs an organizer. Delete the trip in Settings instead." | Ready (the refusal path is real) |
 | TC-D16 | AC1 | Organizer | Invite panel visibility | Editors and viewers never see the invite panel | Ready |
+| TC-D17 | AC5 · UC-12 · UC-36 | A trip someone has just joined | Read the roster and Overview, then answer | The new member reads "Hasn't answered" and Overview says "Waiting on 1 person"; answering — including "not going" — clears the nudge | Ready. Added 2026-08-03 with the nullable-attendance migration. Before it, joining wrote `'going'` and there was nobody to be waiting on |
 
 ---
 
@@ -272,16 +273,23 @@ The same trip opened by all three roles in three browsers, walking every control
 
 Things already found and fixed. They must stay fixed.
 
-> **Open defect, found 2026-07-29 while building TC-D12.** `app/trips/[tripId]/not-found.tsx` renders for some denials and not others, and the split is a Next.js boundary rule rather than anything intentional:
+> **Defect found 2026-07-29 while building TC-D12, fixed 2026-08-03.** A
+> `notFound()` thrown from a layout bubbled *past* the `not-found.tsx` beside
+> it, so a non-member got the framework's bare "404 / This page could not be
+> found." while a non-owner opening Settings — thrown from a *page* — got the
+> designed one. Nothing leaked, since both still returned 404; what was lost was
+> the explanation and the route back.
 >
-> | Denial | Thrown from | What renders |
-> |---|---|---|
-> | Non-owner opens Settings | `settings/page.tsx:23`, a **page** | The designed page. TC-B16 asserts this and passes |
-> | Non-member or unknown trip | `layout.tsx:14` via `getTripContext()`, a **layout** | The framework's bare "404 / This page could not be found." |
+> The obvious fix does not work, and the reason is worth keeping. Moving the
+> check into each page reaches the nested boundary but answers **200**: the trip
+> layout above renders first and commits the response before the page ever
+> throws. Putting the boundary one segment up at `app/trips/not-found.tsx` does
+> nothing either — a layout's throw is caught by the **root** boundary and
+> nothing between. So the gate stayed in the layout and the file moved to
+> `app/not-found.tsx`, which tells the trip case apart by pathname.
 >
-> A `notFound()` thrown from a layout bubbles *past* the `not-found.tsx` beside it, so the membership check — the case the file's own comment was written for — is the one it misses. **Nothing leaks**: both cases still return 404 and stay indistinguishable, which is the security property. What is lost is the explanation and the route back to the dashboard.
->
-> The fix is to move the membership check out of the layout, or add a boundary above it — not to edit `not-found.tsx`, which is fine. TC-F04 did not catch this because it asserts only `status < 500`; TC-D12 deliberately asserts the 404 status rather than the copy, so it will not turn red when this is fixed.
+> TC-B17 now asserts both halves, status *and* copy, because getting one right
+> while breaking the other is exactly what happened twice while fixing this.
 
 | ID | What broke | How to catch it returning | Status |
 |---|---|---|---|
@@ -329,18 +337,18 @@ npx playwright test --grep "TC-B01"
 |---|---|---|---|
 | §3 A — accounts | `tests/e2e/auth.spec.ts` | 9 of 14 | TC-A01 is opt-in (`E2E_ALLOW_SIGNUP=1`) — it creates a real account each run |
 | §4 B — trips | `tests/e2e/trips.spec.ts` | 17 of 25 | TC-B01 creates and then deletes its trip in a `finally`, so a failed assertion cannot leave an orphan |
-| §5 C — timeline | `tests/e2e/timeline.spec.ts` | 19 of 21 | The pool, the time picker and both drag directions all build and tear down their own trip |
-| §6 D — members | `tests/e2e/members.spec.ts` | 14 of 16 | Built 2026-07-29. TC-D05/TC-D08 stay Blocked: `createInvite()` takes `expiresInDays` but the panel renders no control for it |
+| §5 C — timeline | `tests/e2e/timeline.spec.ts` | 20 of 21 | The pool, the time picker and both drag directions all build and tear down their own trip |
+| §6 D — members | `tests/e2e/members.spec.ts` | 16 of 17 | TC-D05 and TC-D17 landed 2026-08-03 with the expiry control and nullable attendance. TC-D08 is the only one left, and its blocker is a clock rather than a missing feature |
 | §7 E — enforcement | `tests/api/permissions.spec.ts` | 7 of 17 | No browser. Six rows wait on **fixture ids**, not on a login (see §2); TC-E17 asserts a write **succeeds** — that is §5.0 working, not a hole |
 | §8 F — states, a11y | `tests/e2e/states-a11y.spec.ts` | 6 of 10 | TC-F05/TC-F06 pin the nav to four views and would catch a fifth tab; TC-F09 needs a human with a screen reader |
 | §9 G — journeys | `tests/e2e/journeys.spec.ts` | 0 of 4 | E2E-3 is four real people for a week; it will never be a spec |
 | §10 H — regressions | `tests/e2e/regression.spec.ts` | 4 of 11 | The console and DOM checks — the cheapest real coverage here |
 
-**Parallelism is capped at four workers locally** (`playwright.config.ts`), two on CI. Every browser row builds a real trip against the cloud project, and `proxy.ts` verifies the JWT over the network on each request; at eight workers the dev server queued badly enough that assertions timed out in clusters. If browser rows start failing together, check the worker count before the selectors — the symptom looks exactly like REG-11.
+**Parallelism is capped at two workers** (`playwright.config.ts`), everywhere — four originally, three on 2026-07-29, two on 2026-08-03. Every browser row builds a real trip against the cloud project, and `proxy.ts` verifies the JWT over the network on each request; at eight workers the dev server queued badly enough that assertions timed out in clusters. The cap has to fall each time suite D grows, because those rows drive two browsers apiece through one dev server. If browser rows start failing together — or a different single row dies each run — check the worker count before the selectors; the symptom looks exactly like REG-11.
 
 **Conventions.** The case ID goes first in the test title (`test('TC-B01 creating a trip…')`), which is how a result finds its row. A title may carry more than one ID, and `REG-03 / REG-07 …` writes both. A case whose feature does not exist is `test.fixme()`, which reports Blocked. Never let a Stub row go green.
 
-**What the count means.** 73 of 118 passing is not 62% of Phase 1 tested. Six rows in suite E wait on fixture ids rather than on any missing feature, three more are deliberate `test.fixme` placeholders, and the rest are Blocked behind features that do not exist yet. What the passing rows do buy is that auth, trip creation, the whole timeline — including the unscheduled pool, the time picker and both drag directions — the whole member and invite loop, the anonymous API surface, and four fixed regressions cannot rot unnoticed.
+**What the count means.** 76 of 119 passing is not 64% of Phase 1 tested. Six rows in suite E wait on fixture ids rather than on any missing feature, three more are deliberate `test.fixme` placeholders, and the rest are Blocked behind features that do not exist yet. What the passing rows do buy is that auth, trip creation, the whole timeline — including the unscheduled pool, the time picker and both drag directions — the whole member and invite loop, the anonymous API surface, and four fixed regressions cannot rot unnoticed.
 
 > The sheet is built from this file and does not add rows by itself: the reporter writes results into rows that already exist and skips anything else with `is not a row in 'Test Cases'`. TC-C15 to TC-C21 were added to the sheet on 2026-07-29 and sit on "Not Run" until the next run fills them. Add a case here and to the sheet in the same pass, or the result quietly goes nowhere.
 

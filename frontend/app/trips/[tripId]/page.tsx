@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { CalendarRange, Plus, Sparkles, UserPlus } from "lucide-react";
+import { CalendarRange, Clock3, Plus, Sparkles, UserPlus } from "lucide-react";
 
 import { SectionLabel } from "@/components/shared/page-header";
 import { AttendanceLabel } from "@/components/shared/status-badge";
@@ -7,7 +7,7 @@ import { AttendanceControl } from "@/components/members/attendance-control";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { ButtonLink } from "@/components/ui/button";
 import { displayNameOf, initialsOf } from "@/lib/auth/display";
-import { canManageTrip, type Attendance } from "@/lib/auth/roles";
+import { canManageTrip, toAttendance } from "@/lib/auth/roles";
 import { requireUser } from "@/lib/auth/session";
 import { getTripOverview } from "@/lib/data/overview";
 import { getTripContext } from "@/lib/data/trips";
@@ -75,7 +75,7 @@ export default async function TripOverviewPage({
             {me && (
               <AttendanceControl
                 tripId={tripId}
-                attendance={me.attendance as Attendance}
+                attendance={toAttendance(me.attendance)}
               />
             )}
             {isOrganizer && (
@@ -104,11 +104,22 @@ export default async function TripOverviewPage({
                   </AvatarFallback>
                 </Avatar>
                 <span className="text-sm font-medium">{name}</span>
-                <AttendanceLabel attendance={member.attendance as Attendance} />
+                <AttendanceLabel attendance={toAttendance(member.attendance)} />
               </li>
             );
           })}
         </ul>
+
+        {progress.awaiting > 0 && (
+          // The one line on this page that asks for something rather than
+          // reporting it (PRD F12). Only computable because attendance is
+          // nullable — while everyone defaulted to 'going' there was nobody to
+          // be waiting on.
+          <p className="text-xs text-muted-foreground" data-testid="overview-awaiting">
+            <Clock3 className="mr-1 inline size-3.5" aria-hidden />
+            {`Waiting on ${pluralize(progress.awaiting, "person", "people")} to say if they're coming.`}
+          </p>
+        )}
 
         <ButtonLink
           variant="ghost"

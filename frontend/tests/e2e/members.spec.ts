@@ -112,10 +112,42 @@ test.describe("members", () => {
     }
   });
 
-  test.fixme("TC-D05 invite expiry is shown and enforced", async () => {
-    // createInvite() accepts expiresInDays (app/actions/invites.ts:46) but the
-    // invite panel renders no control for it, so an expiring link cannot be
-    // made through the UI at all. Built, not wired — not a test to fake green.
+  test("TC-D05 an invite can be given an expiry, and it is shown", async ({
+    page,
+  }) => {
+    const trip = await createTrip(page, "Expiring invite");
+
+    try {
+      // "Never" is the default, so this also proves the two are distinguishable
+      // rather than the control being decorative.
+      await createInviteLink(page, trip.id, "editor", "");
+      await expect(page.locator(INVITE_ROW)).toHaveCount(1);
+      await expect(page.getByTestId("invite-expiry")).toHaveCount(0);
+
+      await createInviteLink(page, trip.id, "viewer", "7");
+      await expect(page.locator(INVITE_ROW)).toHaveCount(2);
+
+      const expiry = page.getByTestId("invite-expiry");
+      await expect(expiry).toHaveCount(1);
+
+      // The day seven days out, not a formatted date. The panel is rendered by
+      // the dev server and this assertion runs in the test runner, and the two
+      // Node processes do not agree on a default locale — "Aug 10" there,
+      // "10 Aug" here. Formatting is formatShortDate's business; what this row
+      // claims is that an expiry is shown and that it is the right one.
+      const due = new Date();
+      due.setDate(due.getDate() + 7);
+      await expect(expiry).toContainText("Expires");
+      await expect(expiry).toContainText(String(due.getDate()));
+
+      // Still usable today — an expiry set in the future must not read as
+      // already expired, which is the mistake a date-only comparison makes.
+      await expect(
+        page.locator(INVITE_ROW).getByText("Expired"),
+      ).toHaveCount(0);
+    } finally {
+      await deleteTrip(page, trip.id, trip.name);
+    }
   });
 
   test("TC-D06 a signed-out invite open bounces through login and joins", async ({
@@ -191,10 +223,17 @@ test.describe("members", () => {
   });
 
   test.fixme("TC-D08 an expired invite is refused", async () => {
-    // Same blocker as TC-D05: with no expiry control in the panel, the only way
-    // to reach an expired invite is to write expires_at by SQL. The fixtures
-    // deliberately never seed rows directly (see fixtures.ts), so this stays
-    // declared and Blocked rather than quietly reaching past the UI.
+    // The blocker moved but did not go away. TC-D05 now makes expiring links
+    // through the panel, so `expires_at` is reachable — but the shortest option
+    // is 7 days, and nothing can age a link inside a test run. Reaching an
+    // already-expired invite still means writing expires_at by SQL, and the
+    // fixtures deliberately never seed rows directly (see fixtures.ts).
+    //
+    // The path to green is a server-side check with no clock in it: withState()
+    // in lib/data/invites.ts and preview_invite() both compare expires_at to
+    // NOW(), so the case that actually needs proving is that comparison, not
+    // the UI. That belongs in suite E against a seeded row, once suite E has
+    // fixture ids at all.
   });
 
   test("TC-D09 an existing member reopening a link is a no-op", async ({
@@ -415,6 +454,56 @@ test.describe("members", () => {
         await expect(
           guest.page.getByRole("button", { name: "Create link" }),
         ).toHaveCount(0);
+      } finally {
+        await guest.context.close();
+      }
+    } finally {
+      await deleteTrip(page, trip.id, trip.name);
+    }
+  });
+
+  test("TC-D17 someone who joins has not answered yet, and Overview says so", async ({
+    page,
+    browser,
+  }) => {
+    test.slow();
+    test.skip(!second, "Needs E2E_VIEWER_EMAIL / E2E_VIEWER_PASSWORD.");
+    const trip = await createTrip(page, "Unanswered attendance");
+
+    try {
+      // The organizer is the only member and is going by definition, so there
+      // is nobody to wait on yet.
+      await page.goto(`/trips/${trip.id}`);
+      await expect(page.getByTestId("overview-awaiting")).toHaveCount(0);
+
+      const guest = await joinAs(browser, page, trip.id, "viewer");
+      try {
+        // Joining says nothing about whether you can make the dates. Before
+        // 20260803090000 this read "Going" and the nudge below was not
+        // computable at all.
+        await page.goto(`/trips/${trip.id}`);
+        await expect(page.getByTestId("overview-awaiting")).toContainText(
+          "Waiting on 1 person",
+        );
+        await expect(
+          page.locator('[data-testid="overview-member"]').filter({
+            hasText: "Hasn't answered",
+          }),
+        ).toHaveCount(1);
+
+        await guest.page.goto(`/trips/${trip.id}/members`);
+        await guest.page.getByLabel("Your attendance").selectOption("no");
+        // Wait for the write to land before reading it back on the other
+        // session. The control saves in a transition, so navigating straight
+        // away races it.
+        await expect(
+          guest.page.locator(MEMBER_ROW).filter({ hasText: "Not going" }),
+        ).toHaveCount(1);
+
+        // Answering "not going" still counts as answering — the nudge is about
+        // silence, not about who is coming.
+        await page.goto(`/trips/${trip.id}`);
+        await expect(page.getByTestId("overview-awaiting")).toHaveCount(0);
       } finally {
         await guest.context.close();
       }

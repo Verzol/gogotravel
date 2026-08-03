@@ -42,8 +42,16 @@ export default defineConfig({
    * on top — and TC-C15 started failing in full runs while passing alone. The
    * symptom is an expect() timing out, not the test timeout, so test.slow()
    * does not help: it triples the test budget and leaves expect at 7.5s.
+   *
+   * Three to two on 2026-08-03. Three more specs now open a second context
+   * (TC-C21, TC-D05, TC-D17), and full runs started losing one spec per run to
+   * the *test* timeout, never the same one twice — TC-B02 in one run, TC-D11
+   * in the next, both green alone. "Three" was already described above as the
+   * floor, so this is the floor moving rather than a new discovery: the cap has
+   * to fall whenever suite D grows, because every row in it drives two browsers
+   * through the same dev server.
    */
-  workers: process.env.CI ? 2 : 3,
+  workers: 2,
   /**
    * Raised from 30s on 2026-07-29. Every browser spec builds a real trip
    * against the cloud project — roughly fifteen sequential round trips to

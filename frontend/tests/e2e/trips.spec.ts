@@ -113,8 +113,18 @@ test.describe("signed in as the owner", () => {
 
   test("TC-B17 a non-member opening a trip gets a 404", async ({ page }) => {
     // A well-formed uuid that certainly is not the owner's trip.
-    await page.goto("/trips/00000000-0000-0000-0000-000000000000/timeline");
-    await expect(page.getByText(/not found|404/i).first()).toBeVisible();
+    const response = await page.goto(
+      "/trips/00000000-0000-0000-0000-000000000000/timeline",
+    );
+
+    // Both halves matter. The status is what a crawler and TC-D12 read; the
+    // copy is what a person reads, and for a long time only the first was
+    // right — notFound() thrown from the trip layout bubbled past this
+    // boundary to the framework's bare 404.
+    expect(response?.status()).toBe(404);
+    // The heading is typeset with a curly apostrophe, so match around it
+    // rather than pasting a character that looks identical in a diff.
+    await expect(page.getByText(/This trip isn.t available/)).toBeVisible();
   });
 
   test("TC-B08 rename and destination change propagate", async ({ page }) => {
