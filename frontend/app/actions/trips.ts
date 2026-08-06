@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { requireSignedIn, requireTripRole } from "@/lib/auth/guard";
 import { createClient } from "@/lib/supabase/server";
-import { nightCount, pluralize } from "@/lib/format";
+import { nightCount, parseAmountToCents, pluralize } from "@/lib/format";
 import { actionFailed, parseForm, type FormState } from "@/lib/forms";
 
 /**
@@ -160,6 +160,119 @@ export async function updateTrip(
   revalidatePath(`/trips/${tripId}`, "layout");
   revalidatePath("/dashboard");
   return { ok: true, message: "Trip updated." };
+}
+
+const budgetSchema = z.object({
+  tripId: z.string().min(1),
+  /** Empty clears it. "No budget set" is a real state and has to be reachable. */
+  budget: z.string().trim(),
+});
+
+/**
+ * What the group means to spend (F6).
+ *
+ * A plain UPDATE rather than an RPC, unlike everything else in this file. The
+ * two functions above exist because a trip's dates fan out into day rows, so a
+ * write has to be one statement; a budget touches one column of one row and has
+ * nothing to fan out into. The `Owner writes the trip` policy already scopes
+ * `trips` UPDATE to `owner_id = auth.uid()`, so RLS is doing the same job the
+ * SECURITY DEFINER wrapper would — and the `requireTripRole` above it is what
+ * turns a refusal into a sentence instead of an empty result.
+ *
+ * Owner-only, which matches that policy exactly. An editor who could set the
+ * budget could also make every other member look overspent.
+ */
+export async function setTripBudget(
+  _prev: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  const parsed = parseForm(budgetSchema, formData);
+  if (!parsed.success) return parsed.state;
+
+  const auth = await requireTripRole(parsed.data.tripId, ["owner"]);
+  if (!auth.ok) return auth.state;
+
+  let budgetCents: number | null = null;
+  if (parsed.data.budget !== "") {
+    budgetCents = parseAmountToCents(parsed.data.budget);
+    // Zero is refused rather than stored, in step with the CHECK on the column:
+    // a budget of nothing renders as permanently overspent, which is not what
+    // anybody typing 0 means. Clearing the field is how you say "no budget".
+    if (budgetCents === null || budgetCents <= 0) {
+      return {
+        ok: false,
+        error: "Check the highlighted fields.",
+        fieldErrors: { budget: "Give an amount greater than zero, or clear it." },
+      };
+    }
+  }
+
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("trips")
+    .update({ budget_cents: budgetCents })
+    .eq("id", parsed.data.tripId);
+
+  if (error) return actionFailed("setTripBudget", error);
+
+  revalidatePath(`/trips/${parsed.data.tripId}/budget`);
+  return {
+    ok: true,
+    message: budgetCents === null ? "Budget cleared." : "Budget saved.",
+  };
+}
+
+const depositSchema = z.object({
+  tripId: z.string().min(1),
+  /** Empty clears it, the same as the budget above. */
+  deposit: z.string().trim(),
+});
+
+/**
+ * What each person is meant to put into the fund before leaving (F6).
+ *
+ * Per head rather than a total, because that is the number people are actually
+ * asked for, and because a total would have to be divided by a headcount that
+ * keeps moving while members are still joining.
+ *
+ * Owner-only and a plain UPDATE, for the same reasons written up on
+ * setTripBudget — this is the same column shape on the same row.
+ */
+export async function setTripDeposit(
+  _prev: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  const parsed = parseForm(depositSchema, formData);
+  if (!parsed.success) return parsed.state;
+
+  const auth = await requireTripRole(parsed.data.tripId, ["owner"]);
+  if (!auth.ok) return auth.state;
+
+  let depositCents: number | null = null;
+  if (parsed.data.deposit !== "") {
+    depositCents = parseAmountToCents(parsed.data.deposit);
+    if (depositCents === null || depositCents <= 0) {
+      return {
+        ok: false,
+        error: "Check the highlighted fields.",
+        fieldErrors: { deposit: "Give an amount greater than zero, or clear it." },
+      };
+    }
+  }
+
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("trips")
+    .update({ deposit_per_head_cents: depositCents })
+    .eq("id", parsed.data.tripId);
+
+  if (error) return actionFailed("setTripDeposit", error);
+
+  revalidatePath(`/trips/${parsed.data.tripId}/budget`);
+  return {
+    ok: true,
+    message: depositCents === null ? "Deposit cleared." : "Deposit saved.",
+  };
 }
 
 const deleteTripSchema = z.object({

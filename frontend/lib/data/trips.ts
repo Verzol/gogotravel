@@ -136,6 +136,35 @@ export async function getTripDays(tripId: string): Promise<DayWithActivities[]> 
 }
 
 /**
+ * Every activity on the trip, as a flat list of id and title.
+ *
+ * For the budget, which needs to name the outing an expense belongs to and to
+ * offer the list when somebody wants to change it. Scheduled and unscheduled
+ * together — a cost can perfectly well attach to an idea nobody has dated yet,
+ * and `activities.day_id` being nullable is exactly that case.
+ *
+ * Ordered the way the timeline reads: dated first, oldest first, then the pool.
+ */
+export async function listTripActivities(
+  tripId: string,
+): Promise<{ id: string; title: string }[]> {
+  const supabase = await createClient();
+
+  const { data, error } = await supabase
+    .from("activities")
+    .select("id, title, day:days(date), start_time, sort_order")
+    .eq("trip_id", tripId)
+    .order("sort_order", { ascending: true });
+
+  if (error) console.error("[data:listTripActivities]", describeCause(error));
+
+  return (data ?? []).map((activity) => ({
+    id: activity.id,
+    title: activity.title,
+  }));
+}
+
+/**
  * Activities not yet assigned to a Day — the pool a card sits in before it's
  * dragged onto one.
  *
