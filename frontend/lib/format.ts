@@ -6,7 +6,27 @@
  * and returns display text. Dates are parsed as plain calendar dates, never
  * through `new Date(string)`, which would shift them by the viewer's timezone
  * and put a trip on the wrong day.
+ *
+ * **Every formatter here pins its locale**, and `undefined` — "use the ambient
+ * one" — is a bug rather than a default. The ambient locale is not the same on
+ * both sides of a render: Node picks it up from the OS and the browser from the
+ * user's settings, so `undefined` made the server write "US$0.00" where the
+ * client wrote "$0.00" and React threw a hydration mismatch through the whole
+ * subtree. It had gone unnoticed while money and dates were only ever rendered
+ * by server components; the first client component to format an amount found it
+ * immediately. The same crack had already cost a debugging round in TC-D05,
+ * where the *test process* rendered "10 Aug" and the dev server "Aug 10".
+ *
+ * en-GB for dates, because "14 Aug" is the order the product writes them in;
+ * en-US for money, because that is what the currency codes in `trips.currency`
+ * are conventionally rendered against. Neither is negotiable per user until
+ * there is a real locale setting to read, and that would have to be handed down
+ * from the server rather than sniffed on the client for exactly this reason.
  */
+
+/** Pinned so the server and the browser cannot disagree. See the note above. */
+const DATE_LOCALE = "en-GB";
+const MONEY_LOCALE = "en-US";
 
 /** Parse a "YYYY-MM-DD" column value as a local calendar date. */
 export function parseDate(date: string): Date {
@@ -16,7 +36,7 @@ export function parseDate(date: string): Date {
 
 /** "Fri 14 Aug" */
 export function formatDayLabel(date: string): string {
-  return parseDate(date).toLocaleDateString(undefined, {
+  return parseDate(date).toLocaleDateString(DATE_LOCALE, {
     weekday: "short",
     day: "numeric",
     month: "short",
@@ -25,7 +45,7 @@ export function formatDayLabel(date: string): string {
 
 /** "Aug 14" */
 export function formatShortDate(date: string): string {
-  return parseDate(date).toLocaleDateString(undefined, {
+  return parseDate(date).toLocaleDateString(DATE_LOCALE, {
     day: "numeric",
     month: "short",
   });
@@ -33,7 +53,7 @@ export function formatShortDate(date: string): string {
 
 /** "Friday" */
 export function formatWeekday(date: string): string {
-  return parseDate(date).toLocaleDateString(undefined, { weekday: "long" });
+  return parseDate(date).toLocaleDateString(DATE_LOCALE, { weekday: "long" });
 }
 
 /**
@@ -52,16 +72,16 @@ export function formatDateRange(
   const sameMonth = sameYear && s.getMonth() === e.getMonth();
 
   if (sameMonth) {
-    return `${s.getDate()}–${e.getDate()} ${e.toLocaleDateString(undefined, {
+    return `${s.getDate()}–${e.getDate()} ${e.toLocaleDateString(DATE_LOCALE, {
       month: "short",
       year: "numeric",
     })}`;
   }
   if (sameYear) {
-    return `${s.toLocaleDateString(undefined, {
+    return `${s.toLocaleDateString(DATE_LOCALE, {
       day: "numeric",
       month: "short",
-    })} – ${e.toLocaleDateString(undefined, {
+    })} – ${e.toLocaleDateString(DATE_LOCALE, {
       day: "numeric",
       month: "short",
       year: "numeric",
@@ -72,7 +92,7 @@ export function formatDateRange(
     month: "short",
     year: "numeric",
   };
-  return `${s.toLocaleDateString(undefined, opts)} – ${e.toLocaleDateString(undefined, opts)}`;
+  return `${s.toLocaleDateString(DATE_LOCALE, opts)} – ${e.toLocaleDateString(DATE_LOCALE, opts)}`;
 }
 
 /** "09:30" from a "09:30:00" TIME column. */
@@ -143,7 +163,7 @@ export function formatRelative(iso: string, now: Date = new Date()): string {
   if (days === 1) return "yesterday";
   if (days < 7) return `${days} days ago`;
 
-  return new Date(iso).toLocaleDateString(undefined, {
+  return new Date(iso).toLocaleDateString(DATE_LOCALE, {
     day: "numeric",
     month: "short",
   });
@@ -156,7 +176,7 @@ export function pluralize(count: number, singular: string, plural?: string) {
 
 export function formatCurrency(amount: number, currency: string): string {
   try {
-    return new Intl.NumberFormat(undefined, {
+    return new Intl.NumberFormat(MONEY_LOCALE, {
       style: "currency",
       currency,
       maximumFractionDigits: 2,
@@ -164,4 +184,95 @@ export function formatCurrency(amount: number, currency: string): string {
   } catch {
     return `${currency} ${amount.toFixed(2)}`;
   }
+}
+
+/**
+ * Money as it is stored: integer hundredths of the currency unit.
+ *
+ * The division by 100 belongs here and in `parseAmountToCents` below, and
+ * nowhere else — everything from the database through lib/settlement.ts to the
+ * server actions works in whole hundredths, because a float share is how a
+ * split stops adding up to its total.
+ */
+export function formatCents(cents: number, currency: string): string {
+  return formatCurrency(cents / 100, currency);
+}
+
+/** Shorthand people actually type for round numbers. */
+const MULTIPLIERS: Record<string, number> = {
+  k: 1_000,
+  nghin: 1_000,
+  tr: 1_000_000,
+  trieu: 1_000_000,
+  m: 1_000_000,
+};
+
+/**
+ * Read a typed amount into hundredths, or null if it is not a number.
+ *
+ * Three rules, in the order they are applied, and all three exist because this
+ * box takes what a person would write on a napkin rather than a strict format:
+ *
+ * 1. **A trailing k / tr / m multiplies.** "450k" is how the amount gets said
+ *    out loud, and typing the zeros instead is where a factor of ten slips in.
+ * 2. **When both `.` and `,` appear, the last one is the decimal point.** That
+ *    covers "1.500,50" and "1,500.50" without asking which country wrote it.
+ * 3. **A lone separator with exactly three digits after it is grouping.** So
+ *    "1.500" and "1,500" are both fifteen hundred, while "1.5" and "12,50"
+ *    stay decimal. This is the only genuinely ambiguous case — "1.500" is one
+ *    and a half in some places — which is why the quick-add box prints the
+ *    amount it understood before anything is saved. Guessing silently is what
+ *    would be wrong, not guessing.
+ *
+ * `Math.round` at the end rather than a truncation: "0.145" is a person meaning
+ * fifteen, and parseFloat has already lost the distinction that would let us be
+ * stricter about it.
+ */
+export function parseAmountToCents(input: string): number | null {
+  let text = input.trim().toLowerCase().replace(/\s/g, "");
+  if (text === "") return null;
+
+  let multiplier = 1;
+  const suffix = text.match(/(k|nghin|nghìn|tr|trieu|triệu|m)$/);
+  if (suffix) {
+    const key = suffix[1].normalize("NFD").replace(/[̀-ͯ]/g, "");
+    multiplier = MULTIPLIERS[key] ?? 1;
+    text = text.slice(0, -suffix[1].length);
+  }
+
+  if (!/^[\d.,]+$/.test(text)) return null;
+
+  const lastDot = text.lastIndexOf(".");
+  const lastComma = text.lastIndexOf(",");
+  const lastSeparator = Math.max(lastDot, lastComma);
+
+  let normalised: string;
+  if (lastSeparator === -1) {
+    normalised = text;
+  } else if (lastDot !== -1 && lastComma !== -1) {
+    // Rule 2 — whichever came last is the decimal point.
+    normalised =
+      text.slice(0, lastSeparator).replace(/[.,]/g, "") +
+      "." +
+      text.slice(lastSeparator + 1);
+  } else {
+    const decimals = text.length - lastSeparator - 1;
+    const grouped = text.replace(/[.,]/g, "");
+    // Rule 3 — three digits after a lone separator reads as grouping, unless
+    // there is more than one separator, in which case it always was.
+    const separators = (text.match(/[.,]/g) ?? []).length;
+    normalised =
+      separators > 1 || decimals === 3
+        ? grouped
+        : `${text.slice(0, lastSeparator)}.${text.slice(lastSeparator + 1)}`;
+  }
+
+  if (!/^\d*\.?\d*$/.test(normalised) || normalised === "" || normalised === ".") {
+    return null;
+  }
+
+  const value = Number.parseFloat(normalised);
+  if (!Number.isFinite(value)) return null;
+
+  return Math.round(value * multiplier * 100);
 }
