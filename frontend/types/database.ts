@@ -144,6 +144,301 @@ export type Database = {
           },
         ]
       }
+      expense_shares: {
+        Row: {
+          amount_cents: number
+          created_at: string
+          expense_id: string
+          id: string
+          user_id: string
+        }
+        Insert: {
+          amount_cents: number
+          created_at?: string
+          expense_id: string
+          id?: string
+          user_id: string
+        }
+        Update: {
+          amount_cents?: number
+          created_at?: string
+          expense_id?: string
+          id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "expense_shares_expense_id_fkey"
+            columns: ["expense_id"]
+            isOneToOne: false
+            referencedRelation: "expenses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "expense_shares_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      expenses: {
+        Row: {
+          activity_id: string | null
+          amount_cents: number | null
+          category: string | null
+          created_at: string
+          created_by: string | null
+          currency: string
+          description: string
+          estimated_cents: number | null
+          id: string
+          paid_from: string
+          payer_id: string | null
+          spent_on: string | null
+          split_type: string
+          trip_id: string
+          updated_at: string
+        }
+        Insert: {
+          activity_id?: string | null
+          amount_cents?: number | null
+          category?: string | null
+          created_at?: string
+          created_by?: string | null
+          currency: string
+          description: string
+          estimated_cents?: number | null
+          id?: string
+          paid_from?: string
+          payer_id?: string | null
+          spent_on?: string | null
+          split_type: string
+          trip_id: string
+          updated_at?: string
+        }
+        Update: {
+          activity_id?: string | null
+          amount_cents?: number | null
+          category?: string | null
+          created_at?: string
+          created_by?: string | null
+          currency?: string
+          description?: string
+          estimated_cents?: number | null
+          id?: string
+          paid_from?: string
+          payer_id?: string | null
+          spent_on?: string | null
+          split_type?: string
+          trip_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "expenses_activity_id_fkey"
+            columns: ["activity_id"]
+            isOneToOne: false
+            referencedRelation: "activities"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "expenses_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "expenses_payer_id_fkey"
+            columns: ["payer_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "expenses_trip_id_fkey"
+            columns: ["trip_id"]
+            isOneToOne: false
+            referencedRelation: "trips"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      fund_contributions: {
+        Row: {
+          amount_cents: number
+          created_at: string
+          created_by: string | null
+          currency: string
+          id: string
+          note: string | null
+          paid_on: string | null
+          trip_id: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          amount_cents: number
+          created_at?: string
+          created_by?: string | null
+          currency: string
+          id?: string
+          note?: string | null
+          paid_on?: string | null
+          trip_id: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          amount_cents?: number
+          created_at?: string
+          created_by?: string | null
+          currency?: string
+          id?: string
+          note?: string | null
+          paid_on?: string | null
+          trip_id?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "fund_contributions_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "fund_contributions_trip_id_fkey"
+            columns: ["trip_id"]
+            isOneToOne: false
+            referencedRelation: "trips"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "fund_contributions_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      payment_details: {
+        Row: {
+          account_holder: string | null
+          account_number: string
+          bank_code: string
+          created_at: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          account_holder?: string | null
+          account_number: string
+          bank_code: string
+          created_at?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          account_holder?: string | null
+          account_number?: string
+          bank_code?: string
+          created_at?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "payment_details_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: true
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      settlements: {
+        Row: {
+          amount_cents: number
+          created_at: string
+          created_by: string | null
+          currency: string
+          from_party: string
+          from_user_id: string | null
+          id: string
+          note: string | null
+          settled_on: string | null
+          to_party: string
+          to_user_id: string | null
+          trip_id: string
+          updated_at: string
+        }
+        Insert: {
+          amount_cents: number
+          created_at?: string
+          created_by?: string | null
+          currency: string
+          from_party: string
+          from_user_id?: string | null
+          id?: string
+          note?: string | null
+          settled_on?: string | null
+          to_party: string
+          to_user_id?: string | null
+          trip_id: string
+          updated_at?: string
+        }
+        Update: {
+          amount_cents?: number
+          created_at?: string
+          created_by?: string | null
+          currency?: string
+          from_party?: string
+          from_user_id?: string | null
+          id?: string
+          note?: string | null
+          settled_on?: string | null
+          to_party?: string
+          to_user_id?: string | null
+          trip_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "settlements_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "settlements_from_user_id_fkey"
+            columns: ["from_user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "settlements_to_user_id_fkey"
+            columns: ["to_user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "settlements_trip_id_fkey"
+            columns: ["trip_id"]
+            isOneToOne: false
+            referencedRelation: "trips"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       trip_invites: {
         Row: {
           created_at: string
@@ -236,6 +531,8 @@ export type Database = {
       }
       trips: {
         Row: {
+          budget_cents: number | null
+          deposit_per_head_cents: number | null
           cover_url: string | null
           created_at: string
           currency: string
@@ -251,6 +548,8 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          budget_cents?: number | null
+          deposit_per_head_cents?: number | null
           cover_url?: string | null
           created_at?: string
           currency?: string
@@ -266,6 +565,8 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          budget_cents?: number | null
+          deposit_per_head_cents?: number | null
           cover_url?: string | null
           created_at?: string
           currency?: string
@@ -322,6 +623,22 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      create_expense: {
+        Args: {
+          p_activity_id?: string
+          p_amount_cents?: number
+          p_category?: string
+          p_currency: string
+          p_description: string
+          p_paid_from: string
+          p_payer_id?: string
+          p_shares: Json
+          p_spent_on?: string
+          p_split_type: string
+          p_trip_id: string
+        }
+        Returns: string
+      }
       create_trip: {
         Args: {
           p_currency: string
@@ -356,6 +673,21 @@ export type Database = {
           activity_count: number
           day_count: number
         }[]
+      }
+      update_expense: {
+        Args: {
+          p_activity_id?: string
+          p_amount_cents?: number
+          p_category?: string
+          p_description: string
+          p_expense_id: string
+          p_paid_from: string
+          p_payer_id?: string
+          p_shares: Json
+          p_spent_on?: string
+          p_split_type: string
+        }
+        Returns: undefined
       }
       update_trip: {
         Args: {

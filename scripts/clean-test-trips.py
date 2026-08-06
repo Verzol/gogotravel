@@ -45,7 +45,7 @@ FIXTURE_NAMES = {
     # tests/e2e/trips.spec.ts
     "Lisbon", "Backwards", "Before rename", "After rename", "Extend me",
     "Shorten empty", "Shorten planned", "Save anyway", "Editor cannot settle",
-    "Dashboard card", "Countdown lead", "Already home",
+    "Dashboard card", "Dashboard lead", "Countdown lead", "Already home",
     # tests/e2e/timeline.spec.ts
     "Viewer read-only", "Full activity", "Status change", "Editing",
     "Drag reorder", "Drag across days", "Pool capture", "Pool move",
@@ -55,6 +55,15 @@ FIXTURE_NAMES = {
     "Revoked invite", "Revoke keeps row", "Reopen link", "Role change",
     "Remove member", "Attendance", "Leave trip", "Organizer cannot leave",
     "Invite panel gate",
+    # tests/e2e/budget.spec.ts
+    # Missing until 2026-08-05, which is a leak that was doing real damage:
+    # TC-B02 asserts which trip *leads* the dashboard, so every abandoned budget
+    # fixture made it likelier to fail, and it failed the way overload does.
+    "Budget basics", "Custom split", "Edit expense", "Delete expense",
+    "Equal split", "Viewer expense", "Quick add", "Draft expense",
+    "Drag category", "Common fund",
+    "Budget target", "Ledger filter", "Not coming",
+    "Paid up", "Everyone except", "Day strip", "Deposits", "Estimate", "Export",
     # tests/e2e/states-a11y.spec.ts
     "States", "A11y",
 }

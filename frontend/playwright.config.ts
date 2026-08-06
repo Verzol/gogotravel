@@ -43,13 +43,23 @@ export default defineConfig({
    * symptom is an expect() timing out, not the test timeout, so test.slow()
    * does not help: it triples the test budget and leaves expect at 7.5s.
    *
-   * Three to two on 2026-08-03. Three more specs now open a second context
-   * (TC-C21, TC-D05, TC-D17), and full runs started losing one spec per run to
-   * the *test* timeout, never the same one twice — TC-B02 in one run, TC-D11
-   * in the next, both green alone. "Three" was already described above as the
-   * floor, so this is the floor moving rather than a new discovery: the cap has
-   * to fall whenever suite D grows, because every row in it drives two browsers
-   * through the same dev server.
+   * Three to two on 2026-08-03, when suite D grew and then suite K added six
+   * more browser rows.
+   *
+   * **Two is not a floor, and lowering it further does not help.** Full runs
+   * were losing exactly one row each time, never the same one twice, every one
+   * green when run alone — the classic overload shape. Dropping to one worker
+   * was tried and made it *worse*: nine minutes instead of four, and two
+   * failures instead of one. The cause was never contention. `addActivity` and
+   * friends clicked a dialog trigger straight after a navigation, and a click
+   * on a not-yet-hydrated client component is perfectly actionable, lands, and
+   * does nothing — so the spec waited out its whole timeout on a field that was
+   * never going to appear. Slower runs made hydration later, not sooner.
+   *
+   * `openDialog` in tests/support/fixtures.ts is the actual fix. Left at two
+   * because that is a real throughput ceiling for one dev server against the
+   * cloud project — but if a single row starts dying per run again, look for a
+   * click that raced the page before touching this number.
    */
   workers: 2,
   /**

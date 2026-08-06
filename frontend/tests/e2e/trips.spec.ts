@@ -296,6 +296,18 @@ test.describe("signed in as the owner", () => {
     page,
   }) => {
     test.slow();
+    // A nearer trip, so the one under test is definitely *not* the lead.
+    //
+    // The dashboard renders its nearest trip as a hero (trip-hero) and every
+    // other one as a card (trip-card), so this row only means anything about
+    // cards while something else leads. It used to get that for free from
+    // abandoned fixtures, and running it against a genuinely clean account is
+    // what showed it up: clearing the leaked trips made this trip the lead and
+    // the card vanished. Passing because of litter is not passing.
+    const lead = await createTripFixture(page, "Dashboard lead", {
+      start: "2026-08-20",
+      end: "2026-08-21",
+    });
     const trip = await createTripFixture(page, "Dashboard card", {
       start: "2026-09-01",
       end: "2026-09-03",
@@ -317,6 +329,7 @@ test.describe("signed in as the owner", () => {
       await expect(card).not.toContainText(/budget|total|\$|₫/i);
     } finally {
       await deleteTripFixture(page, trip.id, trip.name);
+      await deleteTripFixture(page, lead.id, lead.name);
     }
   });
 

@@ -79,6 +79,27 @@ const RPC_ARGS: Record<string, Record<string, unknown>> = {
   },
   preview_invite: { p_token: "00000000-0000-0000-0000-000000000000" },
   join_trip_by_invite: { p_token: "00000000-0000-0000-0000-000000000000" },
+  // Reshaped by 20260805090000: the amount and the payer are both optional now
+  // (that combination is a draft), and p_paid_from names which side paid.
+  create_expense: {
+    p_trip_id: "00000000-0000-0000-0000-000000000000",
+    p_description: "Anon expense",
+    p_currency: "EUR",
+    p_split_type: "equal",
+    p_paid_from: "member",
+    p_shares: [],
+    p_amount_cents: 1000,
+    p_payer_id: "00000000-0000-0000-0000-000000000000",
+  },
+  update_expense: {
+    p_expense_id: "00000000-0000-0000-0000-000000000000",
+    p_description: "Anon expense",
+    p_split_type: "equal",
+    p_paid_from: "member",
+    p_shares: [],
+    p_amount_cents: 1000,
+    p_payer_id: "00000000-0000-0000-0000-000000000000",
+  },
 };
 
 function assertNotSignatureDrift(rpc: string, body: PostgrestError): void {
@@ -111,6 +132,8 @@ test.describe("anonymous callers", () => {
       "move_activity",
       "preview_invite",
       "join_trip_by_invite",
+      "create_expense",
+      "update_expense",
     ];
 
     for (const rpc of rpcs) {
