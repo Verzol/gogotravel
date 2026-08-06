@@ -4,25 +4,30 @@ Written 2026-07-29, for the developer picking GoGoTravel up after Phase 1 and
 for the project owner handing it over.
 
 Phase 1 is the trip spine: accounts, trips, members, timeline, overview. It is
-built and it runs. Phases 2 to 4 (money, map, group decisions) have no schema
-and no code. The `expenses`, `places`, `votes` and `comments` tables do not
-exist, and `/budget` and `/map` are Coming Soon placeholders. That is where the
-work starts, not something that got missed.
+built and it runs.
+
+**Phase 2 (budget and settlement) shipped on 2026-08-03** — `expenses` and
+`expense_shares` exist, `/budget` is a real screen, and `lib/settlement.ts` is
+no longer a stub. Phases 3 and 4 (map, group decisions) still have no schema
+and no code: `places`, `votes` and `comments` do not exist and `/map` is a
+Coming Soon placeholder. That is where the work starts, not something that got
+missed.
 
 `docs/GoGoTravel-Scope.csv` holds the scope by phase and is mirrored into the
-Scope Google Sheet. It answers "what is in Phase 1" row by row.
+Scope Google Sheet. It answers "what is in, and what state is it in" row by row,
+including the arguments behind the deferred decisions.
 
 ---
 
 ## 1. Is Phase 1 closed?
 
-The code is. The repository is not, yet. Verified 2026-07-29:
+Yes, and Phase 2 with it. Verified 2026-08-03:
 
 | Check | Result |
 | --- | --- |
 | `npm run build` | passes (Next.js 16.2.12, TypeScript clean) |
-| `npm run lint` | 0 errors, 2 warnings (unused `_role` and `_balances`, both deliberate placeholders) |
-| `supabase migration list --linked` | all 11 Phase 1 migrations applied on the cloud project |
+| `npm run lint` | 0 errors, 1 warning (unused `_role`, a deliberate placeholder — `_balances` went when `lib/settlement.ts` stopped being a stub) |
+| `supabase migration list --linked` | all 14 migrations applied on the cloud project: 12 for Phase 1, 2 for Phase 2 |
 | Playwright suite | see §1.2 |
 
 ### 1.1 The thing that used to block the handoff — resolved
@@ -41,20 +46,28 @@ because there is anything to do.
 ### 1.2 Test suite
 
 The suite is Playwright end to end only. There is no unit runner. The full run
-on 2026-08-03 was 76 of 119 passing, 0 failing, 43 skipped. The remainder are
+on 2026-08-03 was 82 of 125 passing, 0 failing, 43 skipped. The remainder are
 not failures:
 
 - Blocked on purpose: `test.fixme` rows for features that do not exist yet. A
   Stub row must never be made green (`docs/05-Test-Plan.md` §12).
 - Skipped for want of fixture ids: six suite-E rows (TC-E04/E05/E06/E07/E14/E17)
   need `E2E_TRIP_ID`, `E2E_DAY_ID` and `E2E_VIEWER_MEMBER_ROW_ID`. Setting those
-  four values takes the suite to roughly 82 of 119 without writing any code, and
+  four values takes the suite to roughly 88 of 125 without writing any code, and
   it is deliberately left undone (§2).
 
-**Workers are capped at two**, and the cap has to come down every time suite D
-grows — four originally, three on 2026-07-29, two on 2026-08-03. Each row there
-drives two browsers through one dev server. The symptom of setting it too high
-is one spec dying per run, never the same one twice, all of them green alone.
+**Workers are capped at two** — four originally, three on 2026-07-29, two on
+2026-08-03.
+
+**A run that loses one spec, a different one each time, all green alone, is
+probably not the worker count.** That reads as overload and usually is not.
+Lowering the cap to one was tried on 2026-08-03 and made it worse: nine minutes
+instead of four, two failures instead of one. The cause was a fixture clicking a
+dialog trigger straight after a navigation — a click on a not-yet-hydrated
+client component is perfectly actionable, lands, and does nothing, so the spec
+waits out its whole timeout on a field that will never appear. A slower run
+makes hydration later, not sooner. `openDialog` in `tests/support/fixtures.ts`
+is the fix; route new dialog fixtures through it.
 
 That run also caught a flake worth knowing about, because the same shape will
 come back. TC-B21 asserted `expect(hero).not.toContainText("Already home")`.
@@ -108,10 +121,8 @@ missing quietly:
 - The Google service-account key file and the two spreadsheet IDs.
 - Both Google Sheets shared with the service account's `client_email` as Editor.
 
-Two things are still owed, and one is withheld on purpose:
+One thing is still owed, and one is withheld on purpose:
 
-- Push the uncommitted work (§1.1). Nothing else can start until the repo
-  matches the database.
 - Read the four suite-E fixture ids (§1.2) out of the Supabase table editor.
   Not blocking, but six specs skip without them.
 - The `service_role` key is never shared. It bypasses RLS entirely and belongs
@@ -119,9 +130,9 @@ Two things are still owed, and one is withheld on purpose:
 
 One decision has already been made: the new developer works against the shared
 cloud project rather than their own. Standing up a second Supabase project from
-`supabase/migrations/` is cleaner in theory, but Phase 2 is expense schema that
-has to land on the shared database anyway, and two divergent projects would be a
-merge problem nobody needs at this size. The cost is real but small, in that
+`supabase/migrations/` is cleaner in theory, but schema keeps landing on the
+shared database anyway, and two divergent projects would be a merge problem
+nobody needs at this size. The cost is real but small, in that
 both people's Playwright runs write to the same tables.
 `python scripts/clean-test-trips.py` exists for exactly that and is safe to
 re-run.
@@ -263,14 +274,20 @@ missing.
 ### Then, the work in the order it is worth doing
 
 1. The four suite-E fixture ids (§1.2). No code, and it is the only thing left
-   between the suite and roughly 82 of 119. Everything else on this list as of
-   2026-07-29 — the two "built but not wired" controls and the not-found
-   defect — is done; see §1.3 for what each one actually turned out to be.
-2. Phase 2, Budget and Settlement. The real work. Start with
-   `docs/03-Architecture.md` §6.3, which has the algorithm: balance = paid −
-   owed shares, then greedy minimal-transaction settlement.
-   `frontend/lib/settlement.ts` is stubbed and unused, and that stub is where
-   the `_balances` lint warning comes from.
+   between the suite and roughly 88 of 125. Everything else on the 2026-07-29
+   version of this list — the two "built but not wired" controls, the not-found
+   defect, and Phase 2 itself — is done; see §1.3 and §6.
+2. The deferred currency question. `trips.currency` is one currency per trip,
+   and the case it does not cover is a VN group in Japan who spend JPY and
+   settle in VND. Deliberately shipped ahead of the decision, and kept cheap to
+   reopen: expenses carry their own currency column and integer amounts, so the
+   fix is an `fx_rate` column beside them rather than a migration over money
+   that has already been split. The same decision covers storing money in
+   hundredths, which is wrong for VND.
+3. Phase 3 (map) or Phase 4 (public share, decisions, realtime). The Scope sheet
+   argues that F13 — one `url` column on an activity — buys most of the map's
+   practical value for a fraction of the cost, and that F8 (public share) is
+   already half-built because the schema shipped in Phase 1.
 
 ### The five rules that will bite you
 
@@ -308,7 +325,7 @@ under `Proposed`. Confirm with the owner before starting either.
 
 ---
 
-## 5. Definition of done for a Phase 2 slice
+## 5. Definition of done for a slice
 
 So that "finished" means the same thing to both sides:
 
@@ -323,3 +340,139 @@ So that "finished" means the same thing to both sides:
 - `npm run build` and `npm run lint` clean.
 - If the CSV or a doc changed, say so in the PR body. The docs are this
   project's memory rather than a formality.
+
+---
+
+## 6. What Phase 2 turned out to be
+
+Built 2026-08-03, then substantially reshaped on 2026-08-05 — see §7. Two
+migrations to begin with, and the second one is the interesting half.
+
+**`20260804090000`** adds `expenses` and `expense_shares`, both with blunt
+member-only RLS, plus `private.expense_trip_id` for the shares table and an
+`expenses_sync_trip_id` trigger that mirrors the activities one — without it a
+client could file an expense against a trip it is a member of using an
+`activity_id` from a trip it is not.
+
+**`20260804100000`** fixes how "the shares add up" is enforced, and the mistake
+is worth reading before writing anything similar. It was first a check called
+from inside `create_expense`, which was wrong twice:
+
+- **It did not run.** Those RPCs are SECURITY INVOKER on purpose, so the call
+  happened as `authenticated`, which has no USAGE on the `private` schema. Every
+  attempt to log an expense returned `42501 permission denied for schema
+  private`. The existing helpers do not hit this because they are only ever
+  named inside RLS policy expressions, which are evaluated in the policy's
+  context and not the caller's.
+- **It bound the wrong people.** A member can write to `expense_shares` straight
+  through PostgREST — TC-E17 says so by design — and never enters the RPC.
+
+It is now a `DEFERRABLE INITIALLY DEFERRED` constraint trigger checked at
+COMMIT. Deferral is what makes it expressible at all: an expense and its shares
+arrive as separate statements, so any per-statement check would fire while the
+row set is legitimately half-written.
+
+Three more things that are decisions rather than details:
+
+- **Integer hundredths everywhere.** `amount / n` in floating point is how a
+  split stops summing to its total. The only division by 100 is in
+  `formatCents` / `parseAmountToCents`. This is wrong for VND and is recorded
+  as such — it rides with the deferred currency decision.
+- **Money references `users`, not `trip_members`.** Removing someone preserves
+  what they paid, so `getTripBudget` still lists them; otherwise the balances
+  would not sum to zero and `calculateSettlements` would refuse them outright.
+- **A form that must survive a refused submit cannot use `<form action={…}>`.**
+  React resets it once the action returns, so a validation error empties what
+  was typed. Controlling the fields is not enough — the reset lands after the
+  state flush, and React re-syncs a controlled `<input>` afterwards but not a
+  `<select>`. `expense-dialog.tsx` controls everything *and* submits by hand.
+
+---
+
+## 7. Why the budget screen was rebuilt two days later
+
+The Phase 2 screen worked and was still wrong. Every expense went through a
+dialog with five fields, and the owner's verdict on it was "quá mất tự nhiên và
+nhiều bước" — too stilted, too many steps. Migration **`20260805090000`** is what
+came out of the redesign. Read this before adding anything to `/budget`.
+
+**The screen is one text box.** Type "Dinner 450k", press Enter, keep going.
+Only a *trailing* amount is parsed, because "Ăn tối 4 người 450k" has two
+numbers in it and no honest way to rank them. The preview line under the box is
+load-bearing rather than decorative: "1.500" is fifteen hundred in one country
+and one and a half in another, `parseAmountToCents` has to pick one, and
+printing the number it picked *before* anything is saved is what makes guessing
+acceptable. The dialog still exists for uneven splits and back-dating; nothing
+routine needs it.
+
+**An expense may be a draft.** `amount_cents` and `payer_id` are both nullable
+now. Somebody remembers a cost before knowing the number, or knows the number
+before anyone has decided who covered it — both are real states, and both were
+previously impossible. The rule that keeps this from corrupting the ledger is
+worth memorising:
+
+> A draft **counts toward the total and the per-head average**, and **never
+> toward a balance.** The money was really spent; there is simply nobody on the
+> other side of it yet, and a share with no payer would push the trip's balances
+> off zero — at which point `calculateSettlements` refuses the whole list rather
+> than printing a wrong one.
+
+That rule is written in three places and all three have to agree: `inLedger` in
+`lib/budget/ledger.ts` (reads), `sharesFor` in `app/actions/expenses.ts`
+(writes), and the `expense_shares_add_up` constraint trigger, which is the only
+one binding on a member who writes to PostgREST directly.
+
+**The common fund is a participant, not new arithmetic.** This is the piece that
+changed the data model rather than the screen, and it came from how these trips
+actually run: everyone pays into a pot, most spending comes out of it, and
+somebody occasionally fronts cash that gets sorted out later. `FUND_ID` in
+`lib/settlement.ts` is an id in the balance map like any other — paying in is a
+Payment by you plus a Share owed by the fund; the fund buying dinner is a
+Payment by the fund. Balances still sum to zero, `calculateSettlements` was not
+touched, and **the end-of-trip refund needs no rule of its own**: money left in
+the pot makes the fund a debtor, and "the fund pays you back 60.00" comes out of
+the same greedy pass. There is no code anywhere about refunds. Keep it that way.
+
+`paid_from` ('member' | 'fund') exists so that a NULL payer means *undecided*
+and never *the fund*. Overloading NULL for both would have been free that
+afternoon and unrecoverable afterwards.
+
+**Categories are free text on the row**, not a table, and the sections you see
+are a fixed starter set plus whatever the trip has already used. Inventing one
+costs typing it. What this cannot do is rename, reorder or recolour a category;
+promoting the column into a table later is a backfill from its own values, so
+nothing is lost by having started here. There is no manual ordering inside a
+section either — sorted by date, which saved a `sort_order` column and a reorder
+RPC that nobody had asked for.
+
+### Four things this cost, none of which were in the plan
+
+1. **`lib/format.ts` was passing `undefined` as its locale everywhere**, meaning
+   "use whatever this machine has" — and Node and the browser do not have the
+   same one. The server rendered `US$0.00` where the client rendered `$0.00` and
+   React threw a hydration mismatch. It had been latent since Phase 1 and only
+   surfaced because the fund panel is the first *client* component to format
+   money. TC-D05 had already paid for the same crack once. Locales are pinned
+   now; `undefined` is a bug, not a default (REG-12).
+2. **Two server actions in quick succession can revalidate out of order.** Each
+   `revalidatePath` starts an RSC refresh and nothing guarantees they land in
+   the order they were asked for, so an effect trusting "whatever arrived last"
+   can write pre-drag data back over an optimistic paint — and nothing corrects
+   it, because the newer payload has already been and gone. The card walks back
+   to where it came from, roughly one full test run in one, silently. It reads
+   exactly like worker-count overload and is not. `ExpenseBoard` now keeps a map
+   of unconfirmed moves and re-applies them over any payload that disagrees.
+   **`TimelineBoard` has the same shape and the same hole, still open** (REG-13).
+3. **TC-B02 was passing because of litter.** Suite K's trip names had never been
+   added to `scripts/clean-test-trips.py`, so failed runs piled up budget
+   fixtures — and the dashboard renders its *nearest* trip as a hero rather than
+   a card, so those leftovers were the only reason a card assertion had anything
+   to assert. Cleaning the account for the first time made the trip under test
+   the lead and the card vanished. The spec creates its own lead trip now
+   (REG-14).
+4. **Driving a dnd-kit drag from a test needs the frame.** Collision detection
+   runs in a `requestAnimationFrame`, so a `mouse.up()` issued straight after
+   the final `mouse.move()` can arrive before `over` has been recomputed: the
+   release finds no droppable and the drop silently does nothing, which is
+   indistinguishable from a press that never became a drag. `dragCard` waits for
+   the board's own live region to announce "is over X" before letting go.

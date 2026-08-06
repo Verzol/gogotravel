@@ -304,6 +304,78 @@ Things already found and fixed. They must stay fixed.
 | REG-09 | Creating a trip failed with `42501 new row violates row-level security policy for table "trips"`, while the caller satisfied the policy on every measurable count | Create a trip, then edit and delete it. A 42501 from any of the three means the policy rewrite in `20260727190000` regressed — read the `create_trip` privilege row in 03-Architecture.md §9 before treating it as new | Fixed by rewrite |
 | REG-10 | Accounts created before the `handle_new_user()` trigger existed had no `public.users` row, so `trips.owner_id` could not satisfy its foreign key | Sign in with the oldest account and create a trip. A `23503` means the backfill missed someone | Fixed — though it turned out not to be the cause of REG-09 |
 | REG-11 | `supabase.auth.signOut()` defaults to global scope, so it revokes every refresh token the user holds rather than only the calling browser's. TC-A12 running as the owner killed every other owner session mid-run, and those specs failed as empty pages and missing menus rather than as an auth error | Keep TC-A12 on the editor account. If owner-session specs start failing in clusters while passing alone, suspect this before the selectors. This is a product decision rather than a defect: signing out on a phone also signs out a laptop. `scope: 'local'` in `app/actions/auth.ts` changes it | Contained in the suite; the product behaviour is unchanged and deliberate |
+| REG-12 | Every formatter in `lib/format.ts` passed `undefined` as its locale, i.e. "use whatever this machine has". Node and the browser do not have the same one, so the server wrote `US$0.00` where the client wrote `$0.00` and React threw a hydration mismatch that regenerated the whole subtree. It stayed invisible while money and dates were only rendered by *server* components; the first client component to format an amount hit it immediately. The same crack had already cost a debugging round on TC-D05, where the test process rendered "10 Aug" and the dev server "Aug 10" | The locales are pinned as `DATE_LOCALE` / `MONEY_LOCALE` at the top of `lib/format.ts`. A new `toLocaleDateString(undefined, …)` anywhere brings it back — grep for it. TC-F10 fails on any console warning, which is what would catch it next time | Fixed 2026-08-05 |
+| REG-13 | An optimistic drag was undone at random. Two server actions in quick succession each call `revalidatePath`, and the two RSC payloads are **not guaranteed to arrive in the order they were asked for**; an effect that trusts "whatever arrived last" writes the pre-drag value back, and nothing corrects it because the newer payload has already been and gone. On screen the card walks back to where it came from, sometimes, with no error at all. TC-K09 failed roughly one full run in one and passed alone every time — it read exactly like the worker-count overload it was not | `ExpenseBoard` keeps a `pending` map of moves the server has not confirmed and re-applies them over any payload that disagrees. **`TimelineBoard` has the same shape and the same hole** and has not been changed. If a dragged activity starts jumping back on the timeline, this is why | Fixed for the budget board; open for the timeline |
+| REG-14 | TC-B02 passed only because of litter. The dashboard renders its nearest trip as a hero and the rest as cards, so a row asserting card contents needs *something else* to be leading — which abandoned fixtures happened to provide. Suite K's trip names had never been added to `scripts/clean-test-trips.py`, so budget fixtures piled up and quietly propped it up. Cleaning the account for the first time made the trip under test the lead, and the card vanished | TC-B02 now creates its own nearer trip so the assumption is written down instead of inherited. Keep `FIXTURE_NAMES` in step with the specs — a name missing from it is a leak nobody notices | Fixed 2026-08-05 |
+| REG-15 | An equal split charged members who had said they were not coming. The rule lived on the server — `rosterOf().sharing` in `app/actions/expenses.ts` skips anyone whose attendance is `'no'` — but the expense dialog posted **every** member id whenever the split was "equally", and an explicit participant list is read as a subset chosen by hand, which deliberately outranks attendance. So the server's rule was correct and never reached, and the split looked right until somebody counted who was in it. Fixing it on the server was impossible: there is no way to tell an implied "everyone" from a hand-picked list that happens to be everyone | "Equally" now posts no participant list at all (`components/budget/expense-dialog.tsx`). TC-K13 asserts "split 1 of 2" on a two-person trip with one member not coming. If a new split control starts sending ids for the equal case, this comes straight back | Fixed 2026-08-05 |
+| REG-16 | TC-K09 reloaded to prove a drag had reached the server, and the reload was cancelling the request it was checking. The two assertions before it are satisfied by the optimistic paint alone, so they pass the instant the drop lands and the navigation happens mid-write. It failed as "the move did not stick", which is exactly how a broken write looks | `ExpenseBoard` flags unconfirmed moves with `data-saving` on `[data-testid="expense-board"]`, and the spec waits for it to clear before reloading. Any new spec that reloads to check an optimistic write needs the same wait — asserting the paint and then navigating proves nothing | Fixed 2026-08-05 |
+
+---
+
+## 10b. K — Budget and settlement *(F6 / UC-22 – UC-26)*
+
+Suite **K**, not the letter after J: A–I are the sections above and J is the
+automation map below, so Budget takes the first free one. Spec:
+`tests/e2e/budget.spec.ts`.
+
+The arithmetic is what these rows are for. Three invariants from
+`docs/03-Architecture.md` §6.3 sit under all of them — the shares of an expense
+sum to it, balances across a trip sum to zero, and settling *n* participants
+takes at most *n − 1* transfers — and `lib/settlement.ts` raises rather than
+returns a wrong answer when any of them breaks. **The common fund counts as a
+participant**, which is what makes the end-of-trip refund come out of the same
+greedy pass instead of needing a rule about refunds (TC-K10).
+
+Rows **K14 to K19** arrived with Phase 2c (migration `20260806090000`), which
+closes the biggest hole left in F6: the settlement list was recomputed from the
+balances on every read, so paying somebody back changed nothing on screen. A
+recorded transfer is not a flag on a suggestion — it is one more pair of entries
+in the balance map, exactly like a fund contribution, and the suggestion stops
+being produced because the balances behind it moved. TC-K14 is the row that
+holds that line.
+
+Rows **K11 to K13** arrived later the same day with the two-pane rework: a budget
+target to measure the total against, a filter for the draft queue, and the one
+that is a genuine defect rather than a new feature — an equal split was charging
+members who had already said they were not coming. That last row is worth reading
+before touching the split: the rule lives on the server, and the bug was the
+*client* posting a participant list that overrode it.
+
+Rows K07 to K10 arrived on 2026-08-05 with the screen rework: one text box and
+Enter instead of a dialog, an expense allowed to exist before anyone knows what
+it cost or who paid, and categories you drag between. The line those rows draw
+is the one the whole feature turns on — **a draft counts toward the total and
+never toward a balance.** It has been spent; it just has nobody on the other
+side of it yet.
+
+| ID | AC / UC | Precondition | Steps | Expected | Status |
+|---|---|---|---|---|---|
+| TC-K01 | UC-22 | A trip with no expenses | Log two expenses | Both listed; the total is their sum, and it survives a reload | Ready |
+| TC-K02 | UC-23 | A trip, the expense dialog open | Enter 30.00, split "custom", assign 20.00 | Refused, naming the 10 that is unaccounted for — and the form keeps what was typed. Fixing the amount saves it | Ready |
+| TC-K03 | UC-24 | An expense of 100.00 | Edit the amount and description | Both change, and the total follows | Ready |
+| TC-K04 | UC-24 | Two expenses | Delete one, confirming | It goes, and comes off the total | Ready |
+| TC-K05 | UC-23 · UC-25 · UC-26 | A trip with two members | Log 0.05 split equally | Shares are 0.03 / 0.02 — the odd hundredth goes to the earliest joiner rather than being lost. Balances are +0.02 / −0.02 and settle in one transfer | Ready |
+| TC-K06 | UC-22 · UC-24 | A trip with an organizer and a viewer | Each logs an expense; read the controls | The viewer logs one — paying for lunch is not an editing right — but gets no edit or delete on the organizer's. The organizer gets both on either | Ready |
+| TC-K07 | UC-22 | A trip, on the budget screen | Type "Dinner 45.50" into the Food box and press Enter; then "Grab 12k" into Travel | Each becomes an expense filed in the section it was typed into. The preview shows the parsed amount **before** Enter, and "12k" is twelve thousand | Ready |
+| TC-K08 | UC-22 · UC-24 | A trip, on the budget screen | Type a line with no number; fill the amount on the row; then pick a paying side | It saves as a draft — counted in the total, absent from the balances, and the nudge says how many. An amount alone keeps it a draft; choosing who paid is what puts it in the ledger, splitting it in the same move | Ready |
+| TC-K09 | UC-22 | An expense filed under Food | Drag its handle onto the Travel section | It lands in Travel and stays there through a reload. Category is one column, so nothing about the split or the amount changes | Ready |
+| TC-K10 | UC-25 · UC-26 | A trip with an empty fund | Put 100.00 in; log 40.00 paid from the fund | The panel says 60.00 left, and the settlement list says the fund owes the contributor 60.00 — the refund is the same arithmetic seen from the other end | Ready |
+| TC-K11 | UC-25 | A trip with no budget set | Set a budget of 500; log 120, then 600 | With no target there is no bar at all — a trip without one is normal, not a gap. With one, the meter reads "of 500.00", then "380.00 left", then flips to "over" and names the overrun | Ready |
+| TC-K12 | UC-22 | A trip with one priced expense and one draft | Switch to "Needs info", then back to "All" | Only the draft is listed, and sections with nothing left in them disappear along with their quick-add boxes — filing into a view that is deliberately partial is not offered. "All" brings every starter section back, empty ones included | Ready |
+| TC-K13 | UC-23 | A trip with two members, one of whom has answered "not going" | Log 40.00 split equally | It splits over the one person who is coming — "split 1 of 2" — and nobody owes anybody. "Equally" means everyone who is *on the trip*, so the form posts no participant list at all and lets the server read the roster; a hand-picked subset still outranks attendance, because naming somebody is an answer about them | Ready |
+| TC-K14 | UC-26 · UC-47 | A trip with two members and one 40.00 expense | Mark the suggested transfer as paid; reload | The suggestion is gone and a recorded transfer is in its place, surviving the reload. Both balances read zero, because a recorded transfer is a *pair* of entries in the balance map — nothing in lib/settlement.ts knows what "paid off" means, and the suggestion simply is not recomputed | Ready |
+| TC-K15 | UC-23 · UC-46 | A trip with two members | Log 30.00 with the split set to "Everyone except…" and one person ticked | It splits over the rest — "split 1 of 2". Stored as a `subset`: there is no fourth `split_type` and no migration behind this, only an inverted picker, because the commonest real split is everyone minus one and ticking n−1 boxes is why people stop bothering | Ready |
+| TC-K16 | UC-22 · UC-49 | Two costs today and one back-dated | Read the day strip; click the older day; click it again | Each date carries its own total, the click filters the ledger to that date, and clicking the selected cell clears it. Undated rows get their own bucket rather than being dropped — quick add stamps today, which is right at the till and wrong the morning after | Ready |
+| TC-K17 | UC-54 | A trip with two members and no deposit set | Set 50.00 per person; record one contribution of 50.00 | With no target there is no panel at all. With one, it reads "waiting on 2", then "waiting on 1" once one person has paid — a checklist, not a ledger, and the only F6 surface that says anything useful *before* a trip | Ready |
+| TC-K18 | UC-50 | A draft with no amount | Put 300.00 in the estimate; then fill in a real 280.00 | The estimate shows and counts toward nothing: not the trip total, not the balances, and the row is still a draft. Filling in the real amount is what moves it. An estimate that produced a share would push the balances off zero, which is why the three places that decide (`inLedger`, `sharesFor`, `expense_shares_add_up`) all ignore it | Ready |
+| TC-K19 | UC-53 | A trip with one expense whose description contains a comma | Request `/trips/:id/budget/export` from the signed-in context | 200, `text/csv`, and the description is quoted correctly. Authorization is `getTripContext` — the same membership gate the page uses, so there is no second check to keep in step. There is deliberately no import to match | Ready |
+
+> **Not covered here, and worth knowing.** Money is stored as integer hundredths
+> of the currency unit, which is wrong for a zero-decimal currency like VND: a
+> three-way split leaves remainders in hundredths of a dong that nobody can pay.
+> It is recorded in the migration and in the Scope sheet rather than tested,
+> because the currency question is deferred — a per-currency exponent belongs
+> with reopening it, not before.
 
 ---
 
@@ -311,7 +383,6 @@ Things already found and fixed. They must stay fixed.
 
 | Area | Feature | Blocked by |
 |---|---|---|
-| Budget | F6 — expenses, splitting, balances, settlement (UC-22 to UC-26) | Phase 2 schema |
 | Map | F5 — places, pins, activity↔place links (UC-19 to UC-21) | Phase 3 schema |
 | Decisions | F7 — votes and comments (UC-27, UC-28) | Phase 4 schema |
 | Public share | F8 — `share/[slug]` (UC-29, UC-30) | Phase 4; the route renders a placeholder |
@@ -342,13 +413,16 @@ npx playwright test --grep "TC-B01"
 | §7 E — enforcement | `tests/api/permissions.spec.ts` | 7 of 17 | No browser. Six rows wait on **fixture ids**, not on a login (see §2); TC-E17 asserts a write **succeeds** — that is §5.0 working, not a hole |
 | §8 F — states, a11y | `tests/e2e/states-a11y.spec.ts` | 6 of 10 | TC-F05/TC-F06 pin the nav to four views and would catch a fifth tab; TC-F09 needs a human with a screen reader |
 | §9 G — journeys | `tests/e2e/journeys.spec.ts` | 0 of 4 | E2E-3 is four real people for a week; it will never be a spec |
+| §10b K — budget | `tests/e2e/budget.spec.ts` | 19 of 19 | Built 2026-08-03, grown to ten on 2026-08-05 with the fund, drafts and categories, to thirteen the same day with the budget target, the ledger filter and the attendance-aware split, and to nineteen with Phase 2c — recorded transfers, "everyone except", the day strip, deposits, estimates and the CSV. Fifteen run on a solo trip; TC-K05, TC-K06, TC-K13, TC-K14, TC-K15 and TC-K17 open a second context, which is most of what the row costs |
 | §10 H — regressions | `tests/e2e/regression.spec.ts` | 4 of 11 | The console and DOM checks — the cheapest real coverage here |
 
-**Parallelism is capped at two workers** (`playwright.config.ts`), everywhere — four originally, three on 2026-07-29, two on 2026-08-03. Every browser row builds a real trip against the cloud project, and `proxy.ts` verifies the JWT over the network on each request; at eight workers the dev server queued badly enough that assertions timed out in clusters. The cap has to fall each time suite D grows, because those rows drive two browsers apiece through one dev server. If browser rows start failing together — or a different single row dies each run — check the worker count before the selectors; the symptom looks exactly like REG-11.
+**Parallelism is capped at two workers** (`playwright.config.ts`) — four originally, three on 2026-07-29, two on 2026-08-03. Every browser row builds a real trip against the cloud project, and `proxy.ts` verifies the JWT over the network on each request; at eight workers the dev server queued badly enough that assertions timed out in clusters.
+
+**Two is not a floor, and lowering it further is the wrong instinct.** Runs that lose exactly one row, a different one each time, all green alone, look like overload and usually are not. Dropping to one worker was tried on 2026-08-03: nine minutes instead of four, and two failures instead of one. The real cause was a fixture clicking a dialog trigger straight after a navigation — a click on a not-yet-hydrated client component is perfectly actionable, lands, and does nothing, so the spec waits out its timeout on a field that will never appear. Slower runs make hydration later, not sooner. `openDialog` in `tests/support/fixtures.ts` is the fix. Check for a click that raced the page before touching the worker count, and check both before the selectors.
 
 **Conventions.** The case ID goes first in the test title (`test('TC-B01 creating a trip…')`), which is how a result finds its row. A title may carry more than one ID, and `REG-03 / REG-07 …` writes both. A case whose feature does not exist is `test.fixme()`, which reports Blocked. Never let a Stub row go green.
 
-**What the count means.** 76 of 119 passing is not 64% of Phase 1 tested. Six rows in suite E wait on fixture ids rather than on any missing feature, three more are deliberate `test.fixme` placeholders, and the rest are Blocked behind features that do not exist yet. What the passing rows do buy is that auth, trip creation, the whole timeline — including the unscheduled pool, the time picker and both drag directions — the whole member and invite loop, the anonymous API surface, and four fixed regressions cannot rot unnoticed.
+**What the count means.** 82 of 125 passing is not 66% of the product tested. Six rows in suite E wait on fixture ids rather than on any missing feature, three more are deliberate `test.fixme` placeholders, and the rest are Blocked behind features that do not exist yet. What the passing rows do buy is that auth, trip creation, the whole timeline — including the unscheduled pool, the time picker and both drag directions — the whole member and invite loop, the anonymous API surface, and four fixed regressions cannot rot unnoticed.
 
 > The sheet is built from this file and does not add rows by itself: the reporter writes results into rows that already exist and skips anything else with `is not a row in 'Test Cases'`. TC-C15 to TC-C21 were added to the sheet on 2026-07-29 and sit on "Not Run" until the next run fills them. Add a case here and to the sheet in the same pass, or the result quietly goes nowhere.
 
