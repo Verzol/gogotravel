@@ -23,7 +23,7 @@ export function ComingSoon({
       title={title}
       description={description}
       action={
-        <span className="rounded-full border border-border bg-background px-2.5 py-1 font-mono text-[0.6875rem] uppercase tracking-[0.12em] text-muted-foreground">
+        <span className="rounded-full border border-border bg-background px-2.5 py-1 text-xs font-medium text-muted-foreground">
           {phase}
         </span>
       }

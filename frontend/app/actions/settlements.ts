@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
-import { requireTripRole } from "@/lib/auth/guard";
+import { requireOpenBudget, requireTripRole } from "@/lib/auth/guard";
 import { createClient } from "@/lib/supabase/server";
 import { parseAmountToCents } from "@/lib/format";
 import { FUND_ID } from "@/lib/settlement";
@@ -68,6 +68,9 @@ export async function recordSettlement(
 
   const auth = await requireTripRole(parsed.data.tripId, ["owner", "editor", "viewer"]);
   if (!auth.ok) return auth.state;
+
+  const open = await requireOpenBudget(parsed.data.tripId);
+  if (!open.ok) return open.state;
 
   const from = partyOf(parsed.data.from);
   const to = partyOf(parsed.data.to);
@@ -144,6 +147,9 @@ export async function deleteSettlement(
 
   const auth = await requireTripRole(parsed.data.tripId, ["owner", "editor", "viewer"]);
   if (!auth.ok) return auth.state;
+
+  const open = await requireOpenBudget(parsed.data.tripId);
+  if (!open.ok) return open.state;
 
   const supabase = await createClient();
   const { data: existing } = await supabase

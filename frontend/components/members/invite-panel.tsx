@@ -58,24 +58,25 @@ export function InvitePanel({
       <form action={formAction} className="flex flex-wrap items-end gap-3">
         <input type="hidden" name="tripId" value={tripId} />
         <Field name="role" label="Role" className="w-36" required>
-          <SelectInput id="role" name="role" defaultValue="editor">
-            {INVITABLE_ROLES.map((r) => (
-              <option key={r} value={r}>
-                {ROLE_LABELS[r]}
-              </option>
-            ))}
-          </SelectInput>
+          <SelectInput
+            id="role"
+            name="role"
+            defaultValue="editor"
+            options={INVITABLE_ROLES.map((r) => ({
+              value: r,
+              label: ROLE_LABELS[r],
+            }))}
+          />
         </Field>
         <Field name="expiresInDays" label="Expires" className="w-36">
           {/* "Never" posts an empty string, which the action's schema accepts
               as "no expiry" — see createInviteSchema. */}
-          <SelectInput id="expiresInDays" name="expiresInDays" defaultValue="">
-            {EXPIRY_OPTIONS.map((option) => (
-              <option key={option.label} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </SelectInput>
+          <SelectInput
+            id="expiresInDays"
+            name="expiresInDays"
+            defaultValue=""
+            options={EXPIRY_OPTIONS}
+          />
         </Field>
         <SubmitButton size="sm" variant="outline" pendingLabel="Creating">
           <Plus className="size-4" aria-hidden />

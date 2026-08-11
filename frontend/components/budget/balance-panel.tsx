@@ -63,6 +63,7 @@ export function BalancePanel({
   currency,
   viewerId,
   isOrganizer,
+  closed,
 }: {
   tripId: string;
   balances: MemberBalance[];
@@ -73,6 +74,14 @@ export function BalancePanel({
   /** Marked in the list, so a person finds their own row without reading names. */
   viewerId?: string;
   isOrganizer: boolean;
+  /**
+   * The book has been closed, so nothing here writes any more.
+   *
+   * Folded into the two permission flags rather than checked separately: the
+   * question a control asks itself is "may I be pressed", and a closed book is
+   * one more reason the answer is no. Everything stays readable.
+   */
+  closed: boolean;
 }) {
   const [open, setOpen] = useState<string | null>(null);
 
@@ -116,13 +125,16 @@ export function BalancePanel({
                 {isViewer ? "You" : name}
               </span>
 
+              {/* A fill rather than coloured text alone. Red-on-white at 14px
+                  is a colour you have to look for; a tinted pill is one you
+                  land on — and this figure is the reason the panel exists. */}
               <span
                 className={
                   balance.net > 0
-                    ? "tabular text-sm font-medium text-status-confirmed"
+                    ? "tabular rounded-md bg-status-confirmed/12 px-1.5 py-0.5 text-sm font-semibold text-status-confirmed"
                     : balance.net < 0
-                      ? "tabular text-sm font-medium text-destructive"
-                      : "tabular text-sm font-medium text-muted-foreground"
+                      ? "tabular rounded-md bg-destructive/12 px-1.5 py-0.5 text-sm font-semibold text-destructive"
+                      : "tabular rounded-md bg-muted px-1.5 py-0.5 text-sm font-medium text-muted-foreground"
                 }
               >
                 {/* Signed, and from the person's own point of view: "+12.00"
@@ -142,7 +154,7 @@ export function BalancePanel({
                   onClick={() => setOpen(isOpen ? null : balance.userId)}
                   aria-expanded={isOpen}
                   data-testid="balance-detail-toggle"
-                  className="tabular col-span-2 flex cursor-pointer items-center gap-1 text-left text-[0.6875rem] text-muted-foreground hover:text-foreground"
+                  className="tabular col-span-2 flex cursor-pointer items-center gap-1 text-left text-xs text-muted-foreground hover:text-foreground"
                 >
                   <span>
                     paid {formatCents(balance.paid, currency)} · owed{" "}
@@ -157,7 +169,7 @@ export function BalancePanel({
                   />
                 </button>
               ) : (
-                <span className="tabular col-span-2 text-[0.6875rem] text-muted-foreground">
+                <span className="tabular col-span-2 text-xs text-muted-foreground">
                   paid {formatCents(balance.paid, currency)} · owed{" "}
                   {formatCents(balance.owed, currency)}
                 </span>
@@ -204,9 +216,10 @@ export function BalancePanel({
                 // them were there. A transfer involving the fund is the
                 // organizer's, because the fund cannot speak for itself.
                 canRecord={
-                  isOrganizer ||
-                  settlement.from === viewerId ||
-                  settlement.to === viewerId
+                  !closed &&
+                  (isOrganizer ||
+                    settlement.from === viewerId ||
+                    settlement.to === viewerId)
                 }
               />
             ))}
@@ -227,7 +240,7 @@ export function BalancePanel({
                 tripId={tripId}
                 transfer={transfer}
                 currency={currency}
-                canRemove={isOrganizer || transfer.created_by === viewerId}
+                canRemove={!closed && (isOrganizer || transfer.created_by === viewerId)}
               />
             ))}
           </ul>
@@ -250,7 +263,7 @@ function BalanceLines({
 
   return (
     <div className="grid gap-0.5">
-      <p className="font-mono text-[0.625rem] uppercase tracking-[0.12em] text-muted-foreground">
+      <p className="text-xs font-medium text-muted-foreground">
         {heading}
       </p>
       <ul className="grid gap-0.5">

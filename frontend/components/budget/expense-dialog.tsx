@@ -5,6 +5,7 @@ import { Pencil, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { createExpense, updateExpense } from "@/app/actions/expenses";
+import { DateField } from "@/components/shared/date-field";
 import { Field, FormError } from "@/components/shared/field";
 import { SelectInput } from "@/components/shared/select-input";
 import { SubmitButton } from "@/components/shared/submit-button";
@@ -22,26 +23,29 @@ import { Input } from "@/components/ui/input";
 import { displayNameOf } from "@/lib/auth/display";
 import { STARTER_CATEGORIES } from "@/lib/budget/categories";
 import type { ExpenseWithShares, MemberWithProfile } from "@/lib/data/types";
+import { formatCents, parseAmountToCents } from "@/lib/format";
 import { FUND_ID } from "@/lib/settlement";
 import { idleState, type FormState } from "@/lib/forms";
+import { cn } from "@/lib/utils";
 
 type SplitType = "equal" | "subset" | "custom";
 
 /**
- * What the split control offers, which is one option more than the column has.
+ * What the split control offers — exactly the three values the column has.
  *
- * "Everyone except" is not a fourth `split_type`: it produces exactly the same
- * shares as a subset, chosen by inverting the picker instead of ticking it. The
- * database keeps three values and needs no migration; only the gesture is new.
- * And the gesture is the point — the commonest real split is not a custom set,
- * it is everyone minus the one person who did not eat, and ticking six boxes to
- * express that is why people stop bothering.
+ * There used to be a fourth option, "Everyone except…", which was stored as a
+ * subset computed by inverting its picker. It existed for a real reason: the
+ * commonest split is everyone minus the one person who did not eat, and ticking
+ * six boxes to say that is why people stop bothering. But it was not a fourth
+ * kind of split, and offering it as one meant a first-time reader had to compare
+ * four sentences to make one choice — on the screen whose whole complaint was
+ * that splitting is hard to understand.
+ *
+ * The cheaper fix is below: the subset list starts fully ticked. "Leave out
+ * Khoa" is then one tap in the same control, and there is nothing extra to read.
  */
-type SplitMode = SplitType | "except";
-
-const SPLIT_LABELS: Record<SplitMode, string> = {
-  equal: "Equally between everyone",
-  except: "Everyone except…",
+const SPLIT_LABELS: Record<SplitType, string> = {
+  equal: "Equally, between everyone coming",
   subset: "Between some people",
   custom: "Custom amounts",
 };
@@ -65,6 +69,8 @@ export function ExpenseDialog({
   currency,
   viewerId,
   expense,
+  open: controlledOpen,
+  onOpenChange: controlledOnOpenChange,
 }: {
   tripId: string;
   members: MemberWithProfile[];
@@ -74,9 +80,25 @@ export function ExpenseDialog({
   /** Whoever is logging this. The payer defaults to them, not to the roster. */
   viewerId: string;
   expense?: ExpenseWithShares;
+  /**
+   * Driven from outside, so a second control can open the same dialog.
+   *
+   * ExpenseRow needs two doors into this — the pencil, and the "change" beside
+   * the split line, because a reader looking for where splits live has no
+   * reason to try a pencil. Two *instances* was the obvious way and the wrong
+   * one: this component is the heaviest client thing on a row, and doubling it
+   * pushed hydration late enough that TC-K08 started typing into an input whose
+   * submit handler was not attached yet — a fill that lands, does nothing, and
+   * fails fifteen seconds later at an assertion about a total (CLAUDE.md's
+   * not-yet-hydrated click, in its typing form).
+   */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const editing = expense !== undefined;
-  const [open, setOpen] = useState(false);
+  const [selfOpen, setSelfOpen] = useState(false);
+  const open = controlledOpen ?? selfOpen;
+  const setOpen = controlledOnOpenChange ?? setSelfOpen;
   const [pending, startTransition] = useTransition();
   const [state, setState] = useState<FormState>(idleState);
 
@@ -85,10 +107,13 @@ export function ExpenseDialog({
   // including when it was *refused*, so you are told the shares are ten short
   // and watch the amount you typed disappear as you read it. Controlling the
   // fields is not enough on its own: the reset lands after these state updates
-  // flush, and React re-syncs a controlled `<input>` afterwards but not a
-  // `<select>`, whose `value` prop has not changed and so commits nothing. The
-  // Split control ends up reading "Equally between everyone" over the custom
-  // amounts it is still showing. Submitting by hand means no reset at all.
+  // flush, and React re-syncs a controlled `<input>` afterwards but not every
+  // control — the Split field, then a native `<select>` whose `value` prop had
+  // not changed, committed nothing and ended up reading "Equally between
+  // everyone" over the custom amounts it was still showing. Split is a Base UI
+  // picker now and no longer a form control the browser resets, but the reason
+  // to submit by hand is unchanged: no reset at all is the only version of this
+  // with nothing to get wrong.
   const [description, setDescription] = useState(expense?.description ?? "");
   const [amount, setAmount] = useState(
     expense?.amount_cents != null ? (expense.amount_cents / 100).toString() : "",
@@ -106,13 +131,24 @@ export function ExpenseDialog({
         : (expense.payer_id ?? "")
       : viewerId,
   );
-  const [splitMode, setSplitMode] = useState<SplitMode>(
+  const [splitMode, setSplitMode] = useState<SplitType>(
     (expense?.split_type as SplitType) ?? "equal",
   );
-  const [excluded, setExcluded] = useState<string[]>([]);
   const [activityId, setActivityId] = useState(expense?.activity_id ?? "");
+  /**
+   * Who is in the split, pre-ticked.
+   *
+   * It used to start from the whole roster, which read as "everybody" but was
+   * not what an unqualified equal split means — the server leaves out anyone
+   * who has said they are not coming. Two defaults for one concept, and the
+   * disagreement only showed up as a member being charged for a trip they had
+   * already declined. Seeding from the same rule the server uses makes the
+   * ticked list a preview of the default rather than a second opinion about it.
+   */
   const [selected, setSelected] = useState<string[]>(
-    expense ? expense.shares.map((s) => s.user_id) : members.map((m) => m.user_id),
+    expense
+      ? expense.shares.map((s) => s.user_id)
+      : members.filter((m) => m.attendance !== "no").map((m) => m.user_id),
   );
   const [custom, setCustom] = useState<Record<string, string>>(() =>
     Object.fromEntries(
@@ -134,8 +170,7 @@ export function ExpenseDialog({
     formData.set("paidBy", paidBy);
     formData.set("category", category);
     formData.set("activityId", activityId);
-    // "Everyone except" is stored as a subset — see SPLIT_LABELS.
-    formData.set("splitType", splitMode === "except" ? "subset" : splitMode);
+    formData.set("splitType", splitMode);
     // "Equally" posts NO participant list, on purpose.
     //
     // It used to send every member id, which read on the server as a subset
@@ -147,17 +182,6 @@ export function ExpenseDialog({
     // the roster it is already reading.
     if (splitMode === "subset") {
       formData.set("participants", selected.join(","));
-    }
-    if (splitMode === "except") {
-      // The complement, over the people who are actually coming — excluding
-      // somebody is a statement about them and about nobody else, so a member
-      // who already said they were not coming stays out either way.
-      formData.set(
-        "participants",
-        shareable
-          .filter((id) => !excluded.includes(id))
-          .join(","),
-      );
     }
     formData.set("customShares", JSON.stringify(custom));
 
@@ -177,17 +201,24 @@ export function ExpenseDialog({
   }
 
   /** Everyone the default split would cover — the roster minus the "no"s. */
-  const shareable = members
-    .filter((member) => member.attendance !== "no")
-    .map((member) => member.user_id);
+  const shareable = members.filter((member) => member.attendance !== "no").length;
 
-  function toggleExcluded(userId: string) {
-    setExcluded((current) =>
-      current.includes(userId)
-        ? current.filter((id) => id !== userId)
-        : [...current, userId],
-    );
-  }
+  /**
+   * How far the typed shares are from the amount, while they are being typed.
+   *
+   * The server already names the difference when it refuses, and that stays —
+   * it is the only check that binds. But being told you are thirty short after
+   * pressing Save is a round trip to learn something arithmetic could have said
+   * while it was happening, and the same live-preview idea is what makes the
+   * quick-add box safe to guess in. Null whenever there is no amount to measure
+   * against, which is a draft and not an error.
+   */
+  const amountCents = amount.trim() === "" ? null : parseAmountToCents(amount);
+  const customTotal = Object.values(custom).reduce((total, raw) => {
+    const cents = parseAmountToCents(raw);
+    return cents === null || cents < 0 ? total : total + cents;
+  }, 0);
+  const remaining = amountCents === null ? null : amountCents - customTotal;
 
   function toggle(userId: string) {
     setSelected((current) =>
@@ -210,7 +241,16 @@ export function ExpenseDialog({
               className="text-muted-foreground hover:text-foreground"
             />
           ) : (
-            <Button type="button" size="sm" />
+            // Quiet, and beside the quick-add box rather than above it. The
+            // primary gesture on this screen is typing a line and pressing
+            // Enter; a filled button next to that field competed with it for
+            // the same job and won on colour alone.
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-10 text-muted-foreground"
+            />
           )
         }
       >
@@ -268,12 +308,12 @@ export function ExpenseDialog({
             </Field>
 
             <Field name="spentOn" label="When">
-              <Input
+              <DateField
                 id="spentOn"
                 name="spentOn"
-                type="date"
+                label="date spent"
                 value={spentOn}
-                onChange={(e) => setSpentOn(e.target.value)}
+                onChange={setSpentOn}
               />
             </Field>
           </div>
@@ -283,16 +323,16 @@ export function ExpenseDialog({
               id="paidBy"
               name="paidBy"
               value={paidBy}
-              onChange={(e) => setPaidBy(e.target.value)}
-            >
-              <option value="">Nobody yet — decide later</option>
-              <option value={FUND_ID}>The fund</option>
-              {members.map((member) => (
-                <option key={member.user_id} value={member.user_id}>
-                  {displayNameOf(member.user)}
-                </option>
-              ))}
-            </SelectInput>
+              onValueChange={setPaidBy}
+              options={[
+                { value: "", label: "Nobody yet — decide later" },
+                { value: FUND_ID, label: "The fund" },
+                ...members.map((member) => ({
+                  value: member.user_id,
+                  label: displayNameOf(member.user),
+                })),
+              ]}
+            />
           </Field>
 
           <Field
@@ -336,15 +376,15 @@ export function ExpenseDialog({
                 id="activityId"
                 name="activityId"
                 value={activityId}
-                onChange={(e) => setActivityId(e.target.value)}
-              >
-                <option value="">Nothing in particular</option>
-                {activities.map((activity) => (
-                  <option key={activity.id} value={activity.id}>
-                    {activity.title}
-                  </option>
-                ))}
-              </SelectInput>
+                onValueChange={setActivityId}
+                options={[
+                  { value: "", label: "Nothing in particular" },
+                  ...activities.map((activity) => ({
+                    value: activity.id,
+                    label: activity.title,
+                  })),
+                ]}
+              />
             </Field>
           )}
 
@@ -353,22 +393,45 @@ export function ExpenseDialog({
               id="splitType"
               name="splitType"
               value={splitMode}
-              onChange={(e) => setSplitMode(e.target.value as SplitMode)}
-            >
-              {(Object.keys(SPLIT_LABELS) as SplitMode[]).map((type) => (
-                <option key={type} value={type}>
-                  {SPLIT_LABELS[type]}
-                </option>
-              ))}
-            </SelectInput>
+              onValueChange={(value) => setSplitMode(value as SplitType)}
+              options={(Object.keys(SPLIT_LABELS) as SplitType[]).map((type) => ({
+                value: type,
+                label: SPLIT_LABELS[type],
+              }))}
+            />
           </Field>
 
-          {splitMode === "except" && (
+          {/* What "equally" is about to mean, said before it happens rather
+              than discovered on the row afterwards. */}
+          {splitMode === "equal" && (
+            <p className="text-xs text-muted-foreground" data-testid="split-preview">
+              {amountCents === null || shareable === 0 ? (
+                <>Between the {shareable} people coming.</>
+              ) : (
+                <>
+                  Between the {shareable} people coming —{" "}
+                  <span className="tabular font-medium text-foreground">
+                    {formatCents(Math.floor(amountCents / shareable), currency)}
+                  </span>{" "}
+                  each.
+                </>
+              )}
+            </p>
+          )}
+
+          {splitMode === "subset" && (
             <fieldset className="grid gap-2">
-              <legend className="pb-2 text-sm font-medium">Leave out</legend>
-              {members
-                .filter((member) => member.attendance !== "no")
-                .map((member) => (
+              <legend className="pb-2 text-sm font-medium">
+                Split between
+                {/* The list arrives fully ticked, so the gesture is untick the
+                    one person who was not there — see SPLIT_LABELS. */}
+                <span className="ml-1.5 font-normal text-muted-foreground">
+                  untick anyone who was not in on it
+                </span>
+              </legend>
+              {members.map((member) => {
+                const notComing = member.attendance === "no";
+                return (
                   <label
                     key={member.user_id}
                     className="flex cursor-pointer items-center gap-2 text-sm"
@@ -376,35 +439,19 @@ export function ExpenseDialog({
                     <input
                       type="checkbox"
                       className="cursor-pointer"
-                      checked={excluded.includes(member.user_id)}
-                      onChange={() => toggleExcluded(member.user_id)}
+                      checked={selected.includes(member.user_id)}
+                      onChange={() => toggle(member.user_id)}
                     />
                     {displayNameOf(member.user)}
+                    {/* Shown but unticked, rather than left out of the list.
+                        Somebody who dropped out can still owe for a deposit,
+                        and an absence with no explanation reads as a bug. */}
+                    {notComing && (
+                      <span className="text-xs text-muted-foreground">not coming</span>
+                    )}
                   </label>
-                ))}
-              {state.fieldErrors?.participants && (
-                <p className="text-xs text-destructive">{state.fieldErrors.participants}</p>
-              )}
-            </fieldset>
-          )}
-
-          {splitMode === "subset" && (
-            <fieldset className="grid gap-2">
-              <legend className="pb-2 text-sm font-medium">Split between</legend>
-              {members.map((member) => (
-                <label
-                  key={member.user_id}
-                  className="flex cursor-pointer items-center gap-2 text-sm"
-                >
-                  <input
-                    type="checkbox"
-                    className="cursor-pointer"
-                    checked={selected.includes(member.user_id)}
-                    onChange={() => toggle(member.user_id)}
-                  />
-                  {displayNameOf(member.user)}
-                </label>
-              ))}
+                );
+              })}
               {state.fieldErrors?.participants && (
                 <p className="text-xs text-destructive">{state.fieldErrors.participants}</p>
               )}
@@ -413,8 +460,23 @@ export function ExpenseDialog({
 
           {splitMode === "custom" && (
             <fieldset className="grid gap-2">
-              <legend className="pb-2 text-sm font-medium">
+              <legend className="flex flex-wrap items-baseline justify-between gap-x-2 pb-2 text-sm font-medium">
                 Who owes what
+                {remaining !== null && (
+                  <span
+                    data-testid="custom-remaining"
+                    className={cn(
+                      "tabular text-xs font-normal",
+                      remaining === 0 ? "text-status-confirmed" : "text-muted-foreground",
+                    )}
+                  >
+                    {remaining === 0
+                      ? "adds up"
+                      : remaining > 0
+                        ? `${formatCents(remaining, currency)} left to account for`
+                        : `${formatCents(-remaining, currency)} over`}
+                  </span>
+                )}
               </legend>
               {members.map((member) => (
                 <label
@@ -434,7 +496,10 @@ export function ExpenseDialog({
                 </label>
               ))}
               {/* The server names the difference rather than saying "invalid",
-                  because someone 30 cents out wants to know by how much. */}
+                  because someone 30 cents out wants to know by how much. The
+                  line above says the same thing while it is still being typed;
+                  this one is what binds, and it is the only one that checks a
+                  number the browser could have lied about. */}
               {state.fieldErrors?.customShares && (
                 <p className="text-xs text-destructive">{state.fieldErrors.customShares}</p>
               )}

@@ -37,7 +37,22 @@ import urllib.error
 import urllib.request
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-ENV_PATH = os.path.join(SCRIPT_DIR, "..", "frontend", ".env.local")
+
+# Which database this points at is now a real question, not a constant.
+# Development runs against the local stack (.env.local) while CI still runs
+# against the cloud project, whose values are parked in .env.cloud — so
+# "clean the test trips" is ambiguous unless the file is named.
+#
+# The default stays .env.local, because that is what every other tool in the
+# repo reads. GOGO_ENV_FILE is how you reach the other one:
+#
+#     GOGO_ENV_FILE=.env.cloud python scripts/clean-test-trips.py
+#
+# Worth knowing why this exists rather than swapping the two files by hand:
+# a hand-swap that dies between the two `mv`s leaves .env.local holding the
+# cloud values, and the next `npm run dev` then quietly writes to production.
+ENV_NAME = os.environ.get("GOGO_ENV_FILE", ".env.local")
+ENV_PATH = os.path.join(SCRIPT_DIR, "..", "frontend", ENV_NAME)
 
 # Every name passed to createTrip()/createTripFixture() across the suite.
 # Sorted by spec so the next person can diff it against the source quickly.
@@ -46,6 +61,7 @@ FIXTURE_NAMES = {
     "Lisbon", "Backwards", "Before rename", "After rename", "Extend me",
     "Shorten empty", "Shorten planned", "Save anyway", "Editor cannot settle",
     "Dashboard card", "Dashboard lead", "Countdown lead", "Already home",
+    "Overview landing",
     # tests/e2e/timeline.spec.ts
     "Viewer read-only", "Full activity", "Status change", "Editing",
     "Drag reorder", "Drag across days", "Pool capture", "Pool move",
@@ -61,9 +77,16 @@ FIXTURE_NAMES = {
     # fixture made it likelier to fail, and it failed the way overload does.
     "Budget basics", "Custom split", "Edit expense", "Delete expense",
     "Equal split", "Viewer expense", "Quick add", "Draft expense",
-    "Drag category", "Common fund",
+    "Drag category", "Refile category", "Common fund",
     "Budget target", "Ledger filter", "Not coming",
-    "Paid up", "Everyone except", "Day strip", "Deposits", "Estimate", "Export",
+    "Paid up", "Everyone except", "Category bands", "Deposits", "Estimate",
+    "Export", "Category breakdown", "Plan per head", "Closing time",
+    "Line items", "Line items priced", "Row notes", "Amount cell",
+    # Retired the same day it was added, when the composer was cut back.
+    "Composer",
+    # Retired names, kept so a run that leaked one before the board changed
+    # axis still gets cleaned up. Safe to drop once the accounts are clear.
+    "Day strip", "Drag day",
     # tests/e2e/states-a11y.spec.ts
     "States", "A11y",
 }

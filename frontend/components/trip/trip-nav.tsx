@@ -1,17 +1,19 @@
 "use client";
 
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarRange, House, Map, Wallet } from "lucide-react";
+import { CalendarRange, House, Loader2, Map, Wallet, type LucideIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
 /**
  * The four trip views.
  *
- * Bottom tab bar on phones, inline tabs on desktop. Map and Budget are marked
- * "Soon" rather than hidden — the shape of the product should be visible from
- * the first screen, even while two of its views are still schema-less.
+ * Bottom tab bar on phones, inline tabs on desktop. A view that does not exist
+ * yet is marked "Soon" rather than hidden — the shape of the product should be
+ * visible from the first screen. Only Map is left: Budget shipped in Phase 2 and
+ * kept the badge for longer than it was true, which made the whole marker
+ * untrustworthy.
  *
  * **Members is deliberately not here.** It used to be, and it was the tab most
  * people opened exactly twice: once to invite, once to see who was coming. The
@@ -27,8 +29,39 @@ const TABS = [
   { key: "", label: "Overview", icon: House, soon: false },
   { key: "timeline", label: "Timeline", icon: CalendarRange, soon: false },
   { key: "map", label: "Map", icon: Map, soon: true },
-  { key: "budget", label: "Budget", icon: Wallet, soon: true },
+  { key: "budget", label: "Budget", icon: Wallet, soon: false },
 ] as const;
+
+/**
+ * The tab's icon, or a spinner while that tab is the one being navigated to.
+ *
+ * **`useLinkStatus` only works from inside the `<Link>`**, which is why this is
+ * a component and not a flag on the parent — the hook reads the status of the
+ * nearest enclosing link, so there is nothing to subscribe to further up.
+ *
+ * The point is the gap it fills. Against a database ~250ms away the trip
+ * segments take the better part of a second to answer, and until the first byte
+ * arrives Next has nothing to paint: the old page stays on screen, unchanged,
+ * and the tap reads as having missed. This appears on the *thing that was
+ * pressed* within a frame, which is the acknowledgement the skeletons cannot
+ * give — they only show up once the response has started.
+ *
+ * Swapping the glyph rather than adding one keeps the tab exactly its own width,
+ * so the bar does not shuffle mid-navigation. Both are `size-4`/`size-5` from
+ * the caller for the same reason.
+ */
+function TabIcon({ icon: Icon, className }: { icon: LucideIcon; className: string }) {
+  const { pending } = useLinkStatus();
+
+  if (!pending) return <Icon className={className} aria-hidden />;
+
+  return (
+    <>
+      <Loader2 className={cn(className, "animate-spin")} aria-hidden />
+      <span className="sr-only">Loading</span>
+    </>
+  );
+}
 
 export function TripNav({ tripId }: { tripId: string }) {
   const pathname = usePathname();
@@ -62,10 +95,10 @@ export function TripNav({ tripId }: { tripId: string }) {
                     : "border-transparent text-muted-foreground hover:text-foreground",
                 )}
               >
-                <Icon className="size-4" aria-hidden />
+                <TabIcon icon={Icon} className="size-4" />
                 {label}
                 {soon && (
-                  <span className="rounded-full bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] uppercase tracking-wider text-muted-foreground">
+                  <span className="rounded-full bg-muted px-1.5 py-0.5 text-[0.625rem] font-medium text-muted-foreground">
                     Soon
                   </span>
                 )}
@@ -94,7 +127,7 @@ export function TripNav({ tripId }: { tripId: string }) {
                   soon && !active && "opacity-60",
                 )}
               >
-                <Icon className="size-5" aria-hidden />
+                <TabIcon icon={Icon} className="size-5" />
                 {label}
               </Link>
             );

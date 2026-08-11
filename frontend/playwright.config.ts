@@ -60,8 +60,20 @@ export default defineConfig({
    * because that is a real throughput ceiling for one dev server against the
    * cloud project — but if a single row starts dying per run again, look for a
    * click that raced the page before touching this number.
+   *
+   * **Four locally since 2026-08-10, and the reason the ceiling moved is that
+   * local runs no longer talk to Singapore.** Every number above was measured
+   * against the cloud project, where one PostgREST round trip costs 120–200ms
+   * and `auth.getUser()` in proxy.ts pays one on every request. Against
+   * `supabase start` the same round trip is 5–9ms, so the queueing those
+   * paragraphs describe simply does not build up. Measured: the full browser
+   * suite at four workers, 95 passed, 0 failed, 5.4 minutes — including TC-B21,
+   * which the cloud run was losing to leaked fixtures.
+   *
+   * **CI stays at two, because CI still runs against the cloud project.** The
+   * cap is a property of where the database is, not of the specs.
    */
-  workers: 2,
+  workers: process.env.CI ? 2 : 4,
   /**
    * Raised from 30s on 2026-07-29. Every browser spec builds a real trip
    * against the cloud project — roughly fifteen sequential round trips to

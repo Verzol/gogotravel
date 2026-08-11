@@ -22,11 +22,12 @@
 | Service account | `sheets-writeback@gogotravel-testing-503802.iam.gserviceaccount.com` |
 | Sheets API | Enabled |
 | The sheet | Shared with the service account; writeback confirmed |
-| Test accounts | owner + editor confirmed. **viewer not yet created** — email rate limit |
+| Test accounts | All three seeded. Against the **local** stack all three land in one pass — no confirmation email is sent, so the cloud rate limit that used to block the viewer does not apply |
+| Where tests run | **Locally against `supabase start`** since 2026-08-10 (`07-Handoff-Guide.md` §3.2a). CI still runs against the cloud project, which is what keeps that path tested |
 | GitHub secrets | 8 of 10 set. The two viewer secrets await that account |
 | GitHub Actions | Workflow committed, **never run** — first push to `main` is the real test |
 
-Last full run: **31 passed, 66 blocked, 7 skipped, 0 failed** across 105 rows, all written automatically.
+Last full local run (2026-08-10, four workers, local stack): **95 passed, 0 failed, 33 skipped** across the browser suites in 5.4 minutes, plus suite E at 6 passed / 12 skipped.
 
 ---
 
@@ -281,7 +282,18 @@ Use `test.fixme()` for a case whose feature does not exist yet. It lands as `Blo
 
 ## 8. Traps
 
-Four failures hit while getting the suite green. Each one's symptom points somewhere other than its cause, which is the only reason they are worth writing down.
+Six failures hit while getting the suite green. Each one's symptom points somewhere other than its cause, which is the only reason they are worth writing down.
+
+**`.env.test.local` cannot override `.env.local`.** `playwright.config.ts` loads both, in that order, and `process.loadEnvFile` leaves a variable alone if it is already set — so the second file can only add keys it does not already have. Measured, because the docstring above the loop reads as though the later file wins:
+
+```
+a.env: FOO=from_first     b.env: FOO=from_second
+loadEnvFile(a); loadEnvFile(b)  →  FOO = from_first
+```
+
+It matters when the temptation arrives to run the app against the local stack while pointing the suite at cloud. That cannot work anyway — Playwright starts `npm run dev`, and Next reads `.env.local` for itself regardless of what the config process did — but this is the reason the obvious workaround also fails, silently and with the suite still green against the wrong database.
+
+**A local run still writes to the shared Google Sheet.** The reporter does not know or care which database the specs ran against, so a local experiment overwrites the Result column for everybody. `SHEETS_WRITEBACK=0` for anything exploratory.
 
 `supabase.auth.signOut()` defaults to `scope: 'global'`, so it revokes every refresh token the user holds. A sign-out spec running in parallel destroys the session of every other spec on that account, and those specs then fail as an empty timeline or a missing menu rather than as an authentication error. It is easy to spend an afternoon fixing selectors that were correct. TC-A12 runs as the editor so nothing else shares its cookie jar. Recorded as REG-11 in the test plan.
 

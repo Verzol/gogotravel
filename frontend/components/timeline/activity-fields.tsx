@@ -71,14 +71,11 @@ export function ActivityFields({
           id="category"
           name="category"
           defaultValue={defaults?.category ?? ""}
-        >
-          <option value="">None</option>
-          {CATEGORIES.map((c) => (
-            <option key={c} value={c}>
-              {CATEGORY_LABELS[c]}
-            </option>
-          ))}
-        </SelectInput>
+          options={[
+            { value: "", label: "None" },
+            ...CATEGORIES.map((c) => ({ value: c, label: CATEGORY_LABELS[c] })),
+          ]}
+        />
       </Field>
 
       <Field name="notes" label="Notes">

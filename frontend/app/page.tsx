@@ -30,7 +30,7 @@ export default async function HomePage() {
 
       <main className="mx-auto grid w-full max-w-5xl flex-1 items-center gap-10 px-4 py-10 lg:grid-cols-2 lg:gap-16 lg:py-20">
         <div className="grid gap-5">
-          <p className="font-mono text-[0.6875rem] uppercase tracking-[0.16em] text-muted-foreground">
+          <p className="text-[0.8125rem] font-medium text-muted-foreground">
             Group trips, minus the group chat
           </p>
           <h1 className="font-display text-4xl font-semibold leading-[1.05] tracking-tight sm:text-5xl">
@@ -54,7 +54,7 @@ export default async function HomePage() {
         {/* The day rail, in miniature. */}
         <div className="rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-6">
           <div className="flex items-baseline gap-3 border-b border-border pb-2">
-            <span className="tabular rounded bg-muted px-1.5 py-0.5 text-[0.6875rem] font-medium uppercase tracking-wider text-muted-foreground">
+            <span className="tabular rounded bg-muted px-1.5 py-0.5 text-[0.6875rem] font-medium text-muted-foreground">
               Day 2
             </span>
             <span className="font-display text-base font-semibold">
@@ -87,7 +87,7 @@ export default async function HomePage() {
             ))}
 
             <div className="ml-[3.8rem] rounded-lg border border-dashed border-border bg-muted/20 px-3 py-2.5">
-              <p className="font-mono text-[0.6875rem] uppercase tracking-[0.12em] text-muted-foreground">
+              <p className="text-xs font-medium text-muted-foreground">
                 No time set
               </p>
               <p className="mt-1 text-sm">Dinner in Cais do Sodré</p>

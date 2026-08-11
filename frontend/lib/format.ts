@@ -24,14 +24,33 @@
  * from the server rather than sniffed on the client for exactly this reason.
  */
 
-/** Pinned so the server and the browser cannot disagree. See the note above. */
-const DATE_LOCALE = "en-GB";
+/**
+ * Pinned so the server and the browser cannot disagree. See the note above.
+ *
+ * Exported because `components/ui/calendar.tsx` draws its own month and weekday
+ * names and has to use this one — a calendar formatting with the machine's
+ * locale is REG-12 with a new surface.
+ */
+export const DATE_LOCALE = "en-GB";
 const MONEY_LOCALE = "en-US";
 
 /** Parse a "YYYY-MM-DD" column value as a local calendar date. */
 export function parseDate(date: string): Date {
   const [y, m, d] = date.split("-").map(Number);
   return new Date(y, m - 1, d);
+}
+
+/**
+ * The inverse: a local calendar date back to its "YYYY-MM-DD" column value.
+ *
+ * Built by hand rather than `toISOString().slice(0, 10)`, which converts to UTC
+ * first — so a date picked at local midnight in Hanoi comes back as the day
+ * before. These columns are calendar dates, not instants.
+ */
+export function toISODate(date: Date): string {
+  const month = `${date.getMonth() + 1}`.padStart(2, "0");
+  const day = `${date.getDate()}`.padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
 }
 
 /** "Fri 14 Aug" */

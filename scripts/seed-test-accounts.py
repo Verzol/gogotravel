@@ -25,7 +25,15 @@ import urllib.error
 import urllib.request
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-ENV_PATH = os.path.join(SCRIPT_DIR, "..", "frontend", ".env.local")
+
+# Accounts are per-database, so which env file this reads decides which
+# database gets seeded — and the generated passwords are written back into
+# that same file. Default .env.local (the local stack); GOGO_ENV_FILE names
+# the other one, the same way clean-test-trips.py does:
+#
+#     GOGO_ENV_FILE=.env.cloud python scripts/seed-test-accounts.py
+ENV_NAME = os.environ.get("GOGO_ENV_FILE", ".env.local")
+ENV_PATH = os.path.join(SCRIPT_DIR, "..", "frontend", ENV_NAME)
 BASE_ALIAS = os.environ.get("E2E_SEED_ALIAS", "giangtuanminh2703")
 
 # display_name is what handle_new_user() reads out of raw_user_meta_data.

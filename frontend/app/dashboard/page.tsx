@@ -73,7 +73,7 @@ export default async function DashboardPage() {
         // itinerary live, so they have to stay reachable — they just should not
         // compete with the trip you are about to leave on.
         <details className="group grid gap-3">
-          <summary className="font-mono text-[0.6875rem] font-medium uppercase tracking-[0.14em] text-muted-foreground marker:content-[''] hover:text-foreground">
+          <summary className="text-[0.8125rem] font-semibold text-muted-foreground marker:content-[''] hover:text-foreground">
             {pluralize(past.length, "past trip")}
             <span aria-hidden className="ml-1.5 inline-block transition-transform group-open:rotate-90">
               &rsaquo;

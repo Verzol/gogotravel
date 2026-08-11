@@ -1,25 +1,23 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
+import { ArrowLeftRight } from "lucide-react";
 
-import { BalancePanel, type TransferView } from "@/components/budget/balance-panel";
 import { BudgetExport } from "@/components/budget/budget-export";
-import { BudgetRail } from "@/components/budget/budget-rail";
-import { DepositPanel } from "@/components/budget/deposit-panel";
+import { MoneyBar } from "@/components/budget/money-bar";
+import { CloseBookButton, ClosedBanner } from "@/components/budget/close-book";
 import { ExpenseBoard } from "@/components/budget/expense-board";
-import { ExpenseDialog } from "@/components/budget/expense-dialog";
-import { FundPanel } from "@/components/budget/fund-panel";
-import { PaymentDetailsField } from "@/components/budget/payment-details-field";
+import { PANEL, PanelHead } from "@/components/budget/panel-head";
+import { PotPanel } from "@/components/budget/pot-panel";
+import { SettlingUp, SettlingUpSkeleton } from "@/components/budget/settling-up";
 import { SpendMeter } from "@/components/budget/spend-meter";
-import { SectionLabel } from "@/components/shared/page-header";
 import { canManageTrip } from "@/lib/auth/roles";
 import { requireUser } from "@/lib/auth/session";
 import { settlementSummary } from "@/lib/budget/export";
-import { renderQrSvg } from "@/lib/budget/qr";
-import { bankName, vietQrPayload } from "@/lib/budget/vietqr";
-import { getTripBudget, listPaymentDetails } from "@/lib/data/expenses";
+import { getTripBudget } from "@/lib/data/expenses";
 import { getTripContext, listTripActivities } from "@/lib/data/trips";
 import { displayNameOf } from "@/lib/auth/display";
 import { FUND_ID } from "@/lib/settlement";
-import { daysUntil, todayISO } from "@/lib/trips/schedule";
+import { daysUntil, todayISO, tripPhase } from "@/lib/trips/schedule";
 
 export const metadata: Metadata = { title: "Budget" };
 
@@ -31,13 +29,27 @@ export const metadata: Metadata = { title: "Budget" };
  * (lib/data/expenses.ts). Logging is open to viewers too — a viewer who paid
  * for lunch is still owed for it.
  *
- * There is no empty state and no "add" button leading the page. The quick-add
- * box inside every category *is* the empty state: on a trip with nothing logged
- * the screen is five labelled boxes waiting to be typed into, which says what
- * to do more plainly than a paragraph explaining it would.
+ * **The page is a bar, a board, and a rail.** The bar carries the three figures
+ * this tab gets opened for and stays pinned; the board is every category of
+ * spending as a band; the rail down the right is the detail behind the bar's
+ * numbers.
  *
- * **The money lives beside the ledger, not around it** — see BudgetRail for why
- * the rail sticks on a wide screen and folds on a narrow one.
+ * That shape took four passes to find, and the order inside the rail is the part
+ * worth keeping. The panels first stacked in the order the features were built —
+ * spend meter, deposits, fund, and then, fourth and last, who owes whom. The
+ * 2026-08-06 pass fixed it to settling up, the pot, the budget: how often the
+ * question is asked, not when it was written. The 2026-08-08 board then took the
+ * width, because nineteen rem of rail left room for three *day* columns on a
+ * screen whose argument was seeing every day at once, so the panels moved
+ * underneath.
+ *
+ * The rail is back because that objection died with the day columns. A category
+ * band is full-width and stacks down the page; it does not compete with a rail
+ * for horizontal room, and the panels are worth more beside the ledger than
+ * below it. What does not come back is the rail's own `overflow-y-auto`, which
+ * had put a second scrollbar inside a page that already scrolled and hidden
+ * everything under its fold. The rail scrolls with the page; `MoneyBar` is the
+ * thing that stays pinned.
  */
 export default async function BudgetPage({
   params,
@@ -96,57 +108,34 @@ export default async function BudgetPage({
   const budgetCents = trip.budget_cents ?? null;
   const depositCents = trip.deposit_per_head_cents ?? null;
 
+  /**
+   * The book is closed, so the page stops offering to write in it.
+   *
+   * Every writing surface below is gated on this rather than left enabled to be
+   * refused: `requireOpenBudget` and the trigger behind it will refuse anyway,
+   * and a control that is shown and then refused is worse than one that was
+   * never there — the same rule the row's pencil follows for permissions.
+   *
+   * `?? null` for the same reason as the two columns above it: on a database
+   * that has not had 20260807090000 applied the property is absent, and
+   * `undefined` must read as "open" rather than as a truthy timestamp.
+   */
+  const closedAt = trip.budget_closed_at ?? null;
+  const closed = closedAt !== null;
+
+  // Offered only once it is true: the trip is over and the settlement list has
+  // nothing left in it. A "close the book" button on a trip that is still
+  // running is a button that is usually wrong to press, and those get ignored.
+  const canClose =
+    !closed &&
+    isOrganizer &&
+    tripPhase(trip, todayISO()) === "past" &&
+    budget.settlements.length === 0;
+
   const nameById = new Map<string, string>([
     [FUND_ID, "The fund"],
     ...budget.balances.map((b) => [b.userId, displayNameOf(b.user)] as [string, string]),
   ]);
-
-  /**
-   * The bank QR for each suggested transfer, drawn here rather than in the
-   * browser.
-   *
-   * Two reasons, both in lib/budget/qr.ts: the encoder is dead weight in a
-   * client bundle, and the account number behind the picture has no business
-   * being shipped to every member's browser when only the pixels are needed.
-   *
-   * Only where it can mean something — the payee has filled in an account, and
-   * the trip is in VND, which is the one currency VietQR speaks. Anything else
-   * gets no QR rather than a code that no banking app will accept.
-   */
-  const payees = budget.settlements
-    .map((transfer) => transfer.to)
-    .filter((id) => id !== FUND_ID);
-  // The viewer's own id rides along so the "where people pay you" control at
-  // the bottom of the panel can show what is already stored, without a second
-  // round trip for one row.
-  const details = await listPaymentDetails([...new Set([...payees, user.id])]);
-
-  const settlements: TransferView[] = await Promise.all(
-    budget.settlements.map(async (transfer) => {
-      const account = transfer.to === FUND_ID ? undefined : details.get(transfer.to);
-      if (!account || currency !== "VND") return { ...transfer, qr: null };
-
-      const payload = vietQrPayload({
-        bankBin: account.bank_code,
-        accountNumber: account.account_number,
-        amountCents: transfer.amountCents,
-        note: trip.name,
-      });
-      const svg = payload ? await renderQrSvg(payload) : null;
-
-      return {
-        ...transfer,
-        qr: svg
-          ? {
-              svg,
-              bank: bankName(account.bank_code),
-              account: account.account_number,
-              holder: account.account_holder,
-            }
-          : null,
-      };
-    }),
-  );
 
   const summary = settlementSummary({
     tripName: trip.name,
@@ -155,104 +144,144 @@ export default async function BudgetPage({
     currency,
   });
 
-  const myDetails = details.get(user.id);
-
   return (
-    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_19rem] lg:items-start lg:gap-8">
-      <BudgetRail
+    <div className="grid gap-6">
+      {/* Below `xl` only. At `xl` the rail is beside the board and its first
+          panel is pinned, so this strip would be the same three figures twice.
+          Below it the rail sits *under* the board, which is exactly where the
+          total must not be — so the strip is what carries it there. */}
+      <MoneyBar
+        className="xl:hidden"
+        spentCents={budget.spentCents}
         totalCents={budget.totalCents}
         budgetCents={budgetCents}
         fundRemainingCents={budget.fund.remainingCents}
         showFund={fundUsed}
         yourNet={mine?.net ?? null}
         currency={currency}
-      >
-        <SpendMeter
+      />
+
+      {/* Leads everything. Every writing surface below has gone, and somebody
+          who does not know why will read that as broken — so the explanation
+          arrives before the absence does. */}
+      {closedAt && (
+        <ClosedBanner
           tripId={tripId}
-          totalCents={budget.totalCents}
-          spentCents={budget.spentCents}
-          budgetCents={budgetCents}
-          draftCount={budget.draftCount}
-          currency={currency}
-          canEdit={isOrganizer}
+          closedOn={closedAt}
+          canReopen={isOrganizer}
         />
+      )}
 
-        <DepositPanel
-          tripId={tripId}
-          depositPerHeadCents={depositCents}
-          members={members}
-          contributions={budget.contributions}
-          currency={currency}
-          viewerId={user.id}
-          canEdit={isOrganizer}
-        />
-
-        <FundPanel
-          tripId={tripId}
-          fund={budget.fund}
-          contributions={budget.contributions}
-          members={members}
-          currency={currency}
-          viewerId={user.id}
-          isOrganizer={isOrganizer}
-          daysLeft={fundDaysLeft}
-        />
-
-        {anyMoney && (
-          <section className="grid gap-2 rounded-xl border border-border bg-card p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <SectionLabel>Settling up</SectionLabel>
-              <BudgetExport tripId={tripId} summary={summary} />
-            </div>
-            <BalancePanel
-              tripId={tripId}
-              balances={budget.balances}
-              settlements={settlements}
-              recorded={budget.recorded}
-              breakdown={budget.breakdown}
-              currency={currency}
-              viewerId={user.id}
-              isOrganizer={isOrganizer}
-            />
-            {budget.settlements.length === 0 && (
-              <p className="text-xs text-muted-foreground">
-                Everyone is square — nothing to transfer.
-              </p>
-            )}
-            <PaymentDetailsField
-              tripId={tripId}
-              bankCode={myDetails?.bank_code ?? null}
-              accountNumber={myDetails?.account_number ?? null}
-              accountHolder={myDetails?.account_holder ?? null}
-            />
-          </section>
-        )}
-      </BudgetRail>
-
-      <div className="grid gap-3 lg:order-1">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <SectionLabel>Where the money went</SectionLabel>
-          {/* The long way round, for uneven splits and back-dating. The quick
-              box in every section covers everything else. */}
-          <ExpenseDialog
-            tripId={tripId}
-            members={members}
-            activities={activities}
-            currency={currency}
-            viewerId={user.id}
-          />
-        </div>
-
+      {/* The ledger and the rail beside it. Below `xl` the rail simply stacks
+          under the board — one DOM, nothing rendered twice. The rail is not
+          sticky and gets no scroll region of its own: that pairing is what made
+          the old rail unusable, and MoneyBar above is already pinned. */}
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_18rem] xl:items-start">
         <ExpenseBoard
           tripId={tripId}
           expenses={budget.expenses}
           members={members}
           activities={activities}
-          byDay={budget.byDay}
           currency={currency}
           viewerId={user.id}
           isOrganizer={isOrganizer}
+          closed={closed}
         />
+
+        {/* **The trip total leads, and the whole column freezes.** The order
+            overrules the 2026-08-06 one (settling up, the pot, the budget — how
+            often the question gets asked) for the first slot only, and for a
+            reason that beats it: the total is not a question anybody asks, it
+            is the number the tab is named after and wants in view the whole
+            time. The other two keep their order behind it.
+
+            **Sticky belongs on the column, never on one panel inside it.** It
+            was on `SpendMeter` alone for half an hour and read as broken: the
+            meter pinned, the pot and the settling-up panel kept scrolling, and
+            a panel has a solid `bg-card`, so they went *underneath* it. Sticky
+            only holds an element against its own scrolling parent — the
+            siblings are not its parent.
+
+            The rail therefore gets a bounded height and `overflow-y-auto`,
+            which is the thing cut on 2026-08-06 for putting a second scrollbar
+            inside a page that already scrolled. That objection is answered
+            rather than ignored: `auto` shows nothing at all until the rail is
+            genuinely taller than the screen, and back then the rail was *always*
+            a scroll region. A frozen column that cannot reach its own bottom is
+            the worse of the two. */}
+        <aside className="grid content-start gap-4 xl:sticky xl:top-16 xl:max-h-[calc(100vh-5rem)] xl:overflow-y-auto">
+          <SpendMeter
+            tripId={tripId}
+            totalCents={budget.totalCents}
+            spentCents={budget.spentCents}
+            plannedCents={budget.plannedCents}
+            budgetCents={budgetCents}
+            byCategory={budget.byCategory}
+            headcount={budget.headcount}
+            draftCount={budget.draftCount}
+            currency={currency}
+            canEdit={isOrganizer}
+          />
+
+          {anyMoney && (
+            <section className={PANEL}>
+              <PanelHead
+                icon={ArrowLeftRight}
+                action={<BudgetExport tripId={tripId} summary={summary} />}
+              >
+                Settling up
+              </PanelHead>
+              {/* **The one thing on this page that streams.** Everything else
+                  is rendered from `getTripBudget`, which has already resolved;
+                  this needs `listPaymentDetails`, which cannot start until the
+                  settlement list exists. Awaiting it up in the page body held
+                  the entire screen — board, meter and pot included — on a query
+                  three lines of the rail need. Behind a boundary it costs
+                  nothing on the critical path. See settling-up.tsx.
+
+                  The heading and the export button above stay outside it: they
+                  need none of this, and a heading arriving late reads as a
+                  panel materialising out of nowhere. */}
+              <Suspense
+                fallback={<SettlingUpSkeleton rows={budget.balances.length} />}
+              >
+                <SettlingUp
+                  tripId={tripId}
+                  tripName={trip.name}
+                  balances={budget.balances}
+                  settlements={budget.settlements}
+                  recorded={budget.recorded}
+                  breakdown={budget.breakdown}
+                  currency={currency}
+                  viewerId={user.id}
+                  isOrganizer={isOrganizer}
+                  closed={closed}
+                />
+              </Suspense>
+              {/* The last step of the journey, at the end of the panel that
+                  completes it. Where people are already looking when they have
+                  finished squaring up. */}
+              {canClose && <CloseBookButton tripId={tripId} />}
+            </section>
+          )}
+
+          {/* Always rendered, even on a trip with an empty pot: the top-up box
+              inside it is the only way a fund ever starts, and the deposit field
+              beside it is the only way a target gets set. Gating it on "the fund
+              has been used" would hide the door behind the room. */}
+          <PotPanel
+            tripId={tripId}
+            fund={budget.fund}
+            contributions={budget.contributions}
+            members={members}
+            depositPerHeadCents={depositCents}
+            currency={currency}
+            viewerId={user.id}
+            isOrganizer={isOrganizer}
+            daysLeft={fundDaysLeft}
+            closed={closed}
+          />
+        </aside>
       </div>
     </div>
   );

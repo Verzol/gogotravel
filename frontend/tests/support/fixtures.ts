@@ -9,11 +9,61 @@
  * They are shared so the role specs and the timeline specs build their trips the
  * same way. A trip made here is disposable: pass it to deleteTrip in a finally.
  */
-import { expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import {
+  expect,
+  type Browser,
+  type BrowserContext,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 
 import { STORAGE_STATE } from "../../playwright.config";
 
 export type Trip = { id: string; name: string };
+
+/**
+ * Pick an option from one of the app's dropdowns.
+ *
+ * This is what `selectOption` used to be. Every picker draws its own list now
+ * rather than handing the job to the operating system (components/ui/select.tsx
+ * says why), so there is no `<select>` for Playwright to drive: the trigger has
+ * to be pressed and the option clicked.
+ *
+ * It takes the same argument `selectOption` did, deliberately. A bare string is
+ * the option's *value*, found through the `data-value` attribute the item
+ * carries for this purpose — so "editor", "no" and "__new__" keep working
+ * without the specs learning what each one is labelled. `{ label }` matches the
+ * words on screen, for the cases that only know the display name.
+ *
+ * The retry is `openDialog`'s, for `openDialog`'s reason: the trigger is a
+ * client component, a click before hydration is *actionable* and does nothing,
+ * and the spec would otherwise wait out its timeout on a list that never opens.
+ */
+export async function chooseOption(
+  page: Page,
+  control: Locator,
+  option: string | { label: string | RegExp },
+) {
+  const list = page.getByRole("listbox");
+
+  await control.click();
+  try {
+    await expect(list).toBeVisible({ timeout: 5_000 });
+  } catch {
+    await control.click();
+    await expect(list).toBeVisible({ timeout: 15_000 });
+  }
+
+  const item =
+    typeof option === "string"
+      ? list.locator(`[data-slot="select-item"][data-value="${option}"]`)
+      : list.getByRole("option", { name: option.label });
+
+  await item.click();
+  // The list closing is the only proof the click landed on an option rather
+  // than the padding around one, which is silent and leaves the value unchanged.
+  await expect(list).toBeHidden();
+}
 
 /** The nth day rail. Each is a <section aria-labelledby="day-{id}">. */
 export function rail(page: Page, index: number) {
@@ -50,7 +100,7 @@ export async function createTrip(
   await page.getByLabel("Destination").fill("Palawan, Philippines");
   await page.getByLabel("Start date").fill(range.start);
   await page.getByLabel("End date").fill(range.end);
-  if (currency) await page.getByLabel("Currency").selectOption(currency);
+  if (currency) await chooseOption(page, page.getByLabel("Currency"), currency);
   await page.getByRole("button", { name: "Create trip" }).click();
 
   await expect(page).toHaveURL(/\/trips\/[0-9a-f-]{36}\/timeline/, { timeout: 20_000 });
@@ -168,12 +218,14 @@ export async function addExpense(
   await form.getByLabel("What for").fill(expense.description);
   if (expense.amount) await form.getByLabel(/^Amount/).fill(expense.amount);
   if (expense.payer) {
-    await form.getByLabel("Who paid").selectOption({ label: expense.payer });
+    await chooseOption(page, form.getByLabel("Who paid"), {
+      label: expense.payer,
+    });
   }
   if (expense.category) await form.getByLabel("Category").fill(expense.category);
   if (expense.spentOn) await form.getByLabel(/^When/).fill(expense.spentOn);
   if (expense.split) {
-    await form.getByLabel("Split").selectOption(expense.split);
+    await chooseOption(page, form.getByLabel("Split"), expense.split);
   }
   await form.getByRole("button", { name: "Add expense" }).click();
 
@@ -183,18 +235,25 @@ export async function addExpense(
 }
 
 /**
- * The short way: type a line into a category's box and press Enter.
+ * The short way: pick a category, type a line, press Enter.
  *
  * This is the path the screen is built around, so most budget rows should use
- * it. `section` is the heading, not the stored value — "Uncategorised" is a
+ * it. `category` is the heading, not the stored value — "Uncategorised" is a
  * section on screen and a NULL in the column.
+ *
+ * It used to type into one of five per-section boxes, which is how the category
+ * got answered without asking. The board is a chronological list now and the
+ * category is a picker beside the single box; the gesture is one control wider
+ * and the outcome is identical.
  */
 export async function quickAdd(
   page: Page,
-  section: string,
+  category: string,
   line: string,
 ): Promise<void> {
-  const box = page.getByLabel(`Add an expense to ${section}`);
+  await chooseOption(page, page.getByTestId("quick-add-category"), category);
+
+  const box = page.getByTestId("quick-add");
   await expect(box).toBeVisible();
   await box.fill(line);
   await box.press("Enter");
@@ -206,9 +265,115 @@ export function expenseCard(page: Page, description: string) {
   return page.locator(EXPENSE_ROW).filter({ hasText: description });
 }
 
-/** The section a card is currently filed under, by its heading. */
-export function section(page: Page, name: string) {
-  return page.locator(`[data-testid="category-section"][data-category="${name}"]`);
+/** The category picker on one expense's row. */
+export function categoryOf(page: Page, description: string) {
+  return expenseCard(page, description).getByTestId("expense-category");
+}
+
+/**
+ * Put a unit price and a quantity on a row.
+ *
+ * The three numeric cells are always on screen now, so there is no chip to click
+ * open and nothing to wait for closing again — it is two `fill`s and an Enter,
+ * the same as any other pair of boxes.
+ *
+ * **Each cell posts both numbers**, because `setExpenseLine` reads an empty unit
+ * price as "clear the rate". Filling the price first and the count second is
+ * therefore the order that works: the count's write carries the price with it.
+ * Reversing them would send the count against an empty price and clear it again.
+ */
+export async function setRate(
+  page: Page,
+  description: string,
+  unit: string,
+  quantity: string,
+): Promise<void> {
+  const row = expenseCard(page, description);
+  await row.getByTestId("rate-unit").fill(unit);
+  await row.getByTestId("rate-unit").press("Enter");
+  const count = row.getByTestId("rate-quantity");
+  await count.fill(quantity);
+  await count.press("Enter");
+}
+
+/** Type straight into a row's total cell — the spreadsheet gesture. */
+export async function setAmount(
+  page: Page,
+  description: string,
+  amount: string,
+): Promise<void> {
+  const cell = expenseCard(page, description).getByTestId("expense-amount");
+  await cell.fill(amount);
+  await cell.press("Enter");
+}
+
+/**
+ * Drag one cost into another category's band.
+ *
+ * Three things here are load-bearing, and each one cost a debugging round the
+ * last time this repo drove a dnd-kit surface:
+ *
+ * 1. **Move past the activation distance before measuring anything.** The
+ *    sensor does not consider it a drag until the pointer has travelled, and
+ *    the board can reflow when the drag starts.
+ * 2. **Measure the destination *after* the drag has begun**, for the same
+ *    reason — a revalidation landing between measuring and moving would send
+ *    the pointer to where the band used to be.
+ * 3. **Wait for dnd-kit's own live region to say it is over the target before
+ *    releasing.** Collision detection runs in a `requestAnimationFrame`, so a
+ *    `mouse.up()` issued straight after the final `mouse.move()` can arrive
+ *    before `over` has been recomputed: the release finds no droppable and the
+ *    drop quietly does nothing, which looks exactly like a press that never
+ *    became a drag.
+ * 4. **Scroll both ends into view.** The bands stack down the page, so a page
+ *    with a composer, filters and three bands can easily put the target below
+ *    the fold — and `boundingBox()` happily returns a y outside the viewport,
+ *    which `mouse.move()` then cannot reach. A drop that lands nowhere fails
+ *    exactly like one that was never picked up.
+ *
+ * `category` is the band's `data-category`, which is the **folded** key —
+ * lowercase and whitespace-collapsed. "Food" is `food`, and the unfiled pile is
+ * `uncategorised`.
+ */
+export async function dragExpenseToCategory(
+  page: Page,
+  description: string,
+  category: string,
+): Promise<void> {
+  const grip = expenseCard(page, description).getByTestId("expense-grip");
+  const band = page.locator(
+    `[data-testid="category-group"][data-category="${category}"]`,
+  );
+
+  await grip.scrollIntoViewIfNeeded();
+  const from = await grip.boundingBox();
+  if (!from) throw new Error(`No grip for "${description}"`);
+
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  // Past the 4px activation constraint, in steps, so the sensor sees movement
+  // rather than a teleport.
+  await page.mouse.move(from.x + from.width / 2 + 24, from.y + from.height / 2, {
+    steps: 5,
+  });
+
+  // Mid-drag on purpose: dnd-kit listens for scroll and recomputes its rects,
+  // and this has to happen before the measurement below rather than before the
+  // drag, or the page moves under a box that has already been read.
+  await band.scrollIntoViewIfNeeded();
+  const target = await band.boundingBox();
+  if (!target) throw new Error(`No band for category "${category}"`);
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, {
+    steps: 10,
+  });
+
+  // dnd-kit's own region, by id — **not** `[aria-live="assertive"]`. Next.js
+  // ships a route announcer carrying exactly that attribute, so the generic
+  // selector is a strict-mode violation on every page in the app: it resolves
+  // to dnd-kit's region *and* `#__next-route-announcer__`, and fails as
+  // "resolved to 2 elements" with nothing pointing at the real cause.
+  await expect(page.locator('[id^="DndLiveRegion"]')).toContainText("is over");
+  await page.mouse.up();
 }
 
 /** Put money into the trip's common fund. */
@@ -259,8 +424,8 @@ export async function createInviteLink(
   expiresInDays: "" | "7" | "30" = "",
 ): Promise<string> {
   await ownerPage.goto(`/trips/${tripId}/members`);
-  await ownerPage.getByLabel("Role").selectOption(role);
-  await ownerPage.getByLabel("Expires").selectOption(expiresInDays);
+  await chooseOption(ownerPage, ownerPage.getByLabel("Role"), role);
+  await chooseOption(ownerPage, ownerPage.getByLabel("Expires"), expiresInDays);
   await ownerPage.getByRole("button", { name: "Create link" }).click();
 
   // The panel prints the path rather than a full URL, and prints the newest
