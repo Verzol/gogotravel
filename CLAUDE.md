@@ -20,6 +20,17 @@ Monorepo with two independent halves — there is no root `package.json`:
 
 ## Commands
 
+**`package-lock.json` has to be generated on Linux, and regenerating it on this machine is what breaks CI.** `npm ci` failed twice with `Missing: @emnapi/core ... from lock file`. Three wasm32 packages — `@img/sharp-wasm32`, `@tailwindcss/oxide-wasm32-wasi`, `@unrs/resolver-binding-wasm32-wasi` — declare `@emnapi/*` dependencies, and npm on Windows resolves the *platform* variants correctly (every `sharp-linux-*` is in the lock) while never resolving those wasm packages' own transitive tree, because nothing on this machine ever installs them. `npm install --package-lock-only` does not fix it either: it trusts the existing `node_modules`, which has the same hole, and reports "up to date".
+
+Regenerate it in a container instead, from `package.json` alone so no local `node_modules` can influence the resolution:
+
+```
+docker run --rm -v "$PWD/frontend:/w" -w /w node:24 \
+  npm install --package-lock-only --no-audit --no-fund
+```
+
+Then verify **both** platforms before pushing — `npm ci` inside `node:24`, and `npm ci` here. A lock that satisfies only one of them is the bug, in either direction.
+
 All frontend commands run from `frontend/`:
 ```
 npm run dev      # start dev server (localhost:3000)
