@@ -197,6 +197,31 @@
   }
   html {
     @apply font-sans;
+    /*
+     * Reserve the scrollbar's width whether or not the page scrolls.
+     *
+     * Overview is exactly one viewport tall and so has no scrollbar; Timeline
+     * and Budget are two and four times that and do. Chrome on Windows draws a
+     * classic scrollbar that takes 15px out of the layout, so switching tabs
+     * changed the content width — and `max-w-5xl mx-auto` splits that between
+     * two margins, moving the entire column **8px sideways on every tab
+     * switch**. Measured: main.left was 208 / 200 / 200 across the three tabs,
+     * and 200 / 200 / 200 with this line.
+     *
+     * **The layout-shift API scores this 0.0000**, which is why it survived so
+     * long. React tears down one route's subtree and inserts the next, and CLS
+     * only counts elements that *move* — nothing moves, everything is replaced.
+     * The instrument that finds this is `main.left` per route, not CLS.
+     *
+     * Headless Chromium cannot reproduce it either: it draws overlay
+     * scrollbars, so it reports a gutter of 0 on every page. Any check for this
+     * has to run headed.
+     *
+     * The cost is 15px of permanent right-hand gutter on pages that do not
+     * scroll. That is a fixed, invisible margin against a jump on every
+     * navigation in the product.
+     */
+    scrollbar-gutter: stable;
   }
   /*
    * The display face pins nothing, and that is deliberate.

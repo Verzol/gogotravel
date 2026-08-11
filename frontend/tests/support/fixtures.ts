@@ -169,6 +169,42 @@ export async function openDialog(
   await openDialogIn(page, page, trigger, firstField);
 }
 
+/**
+ * `openDialog`'s twin, for a dropdown.
+ *
+ * Same hazard, and the one `openDialog` was written for: a click on a
+ * not-yet-hydrated client component is perfectly actionable, lands, and does
+ * nothing. Four specs open a menu straight after a `goto` — TC-A12, TC-D11,
+ * TC-D12 and REG-03/07 — and two of them were observed failing on 2026-08-10 in
+ * full runs while passing alone, each reporting the same thing: the trigger
+ * clicked, and `getByRole("menuitem")` never resolved.
+ *
+ * **The retry cannot be a plain second click, which is where this differs from
+ * `openDialog`.** A dialog trigger is not a toggle, so clicking it twice is
+ * harmless. A menu trigger is: if the first click *did* open the menu and the
+ * item was merely slow, a second click closes it and the wait then fails for a
+ * new reason. So the menu is checked before re-clicking.
+ */
+export async function openMenu(
+  page: Page,
+  trigger: string | RegExp,
+  item: string | RegExp,
+) {
+  const entry = page.getByRole("menuitem", { name: item });
+  await page.getByRole("button", { name: trigger }).click();
+
+  try {
+    await expect(entry).toBeVisible({ timeout: 5_000 });
+  } catch {
+    if (!(await page.getByRole("menu").isVisible())) {
+      await page.getByRole("button", { name: trigger }).click();
+    }
+    await expect(entry).toBeVisible({ timeout: 15_000 });
+  }
+
+  return entry;
+}
+
 /** The same, when the trigger lives inside one day rail rather than the page. */
 export async function openDialogIn(
   scope: Pick<Page, "getByRole">,

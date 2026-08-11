@@ -8,6 +8,8 @@
  */
 import { test, expect } from "@playwright/test";
 
+import { openMenu } from "../support/fixtures";
+
 import { STORAGE_STATE } from "../../playwright.config";
 import { account } from "../support/env";
 
@@ -60,7 +62,11 @@ test.describe("signed in as the owner", () => {
     page.on("pageerror", (error) => noise.push(error.message));
 
     await page.goto("/dashboard");
-    await page.getByRole("button", { name: "Account menu" }).click();
+    // openMenu, not a bare click: a dropdown opened straight after a
+    // navigation can be clicked before the component hydrates, and the click
+    // lands and does nothing. This spec failed exactly that way in a full run
+    // on 2026-08-10 while passing alone.
+    await openMenu(page, "Account menu", /sign out/i);
 
     // MenuGroupContext is the exact throw that made sign out unreachable, so
     // the menu rendering at all is the assertion. Sign out carries

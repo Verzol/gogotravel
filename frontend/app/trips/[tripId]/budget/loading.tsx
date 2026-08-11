@@ -11,16 +11,35 @@ import { Skeleton } from "@/components/ui/skeleton";
  * **200** before the throw ever happens. TC-B17 asserts the status as well as
  * the copy. See app/not-found.tsx.
  *
- * **The chrome is real, only the text is grey.** Cards, borders, the 18rem rail
- * and the band structure are all drawn exactly as the page draws them, so when
- * the data lands nothing moves — numbers simply appear inside boxes that were
- * already in the right place. A wall of solid grey rectangles would reflow on
- * arrival, which reads as jank even though it is strictly faster than a blank
- * screen.
+ * **Every size in here was measured against the rendered page, not estimated**
+ * (2026-08-10). The first version of this file was written to look right, and
+ * it got the two things wrong that a skeleton has to get right:
  *
- * Five bands because that is the starter set (lib/budget/categories.ts). A trip
- * with more will grow past this; a trip with fewer never shrinks below it,
- * because every starter section renders whether or not it holds a row.
+ *   - **It had the first two rows in the wrong order** — filter pills above the
+ *     entry box, where the real board puts the entry box first. So the swap
+ *     flipped two rows past each other at the very top of the content, which is
+ *     exactly where somebody is looking.
+ *   - Its cards were roughly half height (a guess) against the real 108px, and
+ *     its three rail panels were identical ~150px blocks against a real
+ *     385 / 637 / 331.
+ *
+ * The measurements, at 1440x900 with the rail beside the board:
+ *
+ *     composer row  40px      filter pills  24px
+ *     band heading  ~25px     expense card  108px      bands: grid gap-3
+ *     rail 288px wide, panels 385 / 637 / 331
+ *
+ * Counts cannot be measured, because nothing here knows how many expenses
+ * exist. They are chosen for **the fold** rather than the document: the viewport
+ * is 900px and the trip header takes ~197px, so what a person actually sees is
+ * the composer, the pills, and the first band. Below that the page grows when
+ * the data lands, and nobody watching the top of the screen can tell.
+ *
+ * `h-[108px]` on the card is a measured constant rather than a stack of lines
+ * that happens to add up. The rule elsewhere in this file is that a skeleton
+ * draws the real chrome and greys only the text; here the *height* is the whole
+ * job, and reproducing a card's internals to arrive at it by accident would be
+ * a number just as magic and harder to check.
  */
 export default function BudgetLoading() {
   return (
@@ -36,57 +55,76 @@ export default function BudgetLoading() {
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_18rem] xl:items-start">
-        {/* The board: one full-width band per category. */}
         <div className="grid gap-4">
-          {/* The row of filter pills and the quick-add line above the bands. */}
-          <div className="flex flex-wrap items-center gap-2">
-            <Skeleton className="h-8 w-28 rounded-full" />
-            <Skeleton className="h-8 w-20 rounded-full" />
-            <Skeleton className="h-8 w-16 rounded-full" />
+          {/* Entry box, category picker, "Add an expense". 40px, and it comes
+              first — this is the primary gesture on the page and the board
+              leads with it. */}
+          <div className="flex flex-wrap items-start gap-2">
+            <Skeleton className="h-10 min-w-48 flex-1 rounded-md" />
+            <Skeleton className="h-10 w-40 rounded-md" />
+            <Skeleton className="h-10 w-36 rounded-md" />
           </div>
-          <Skeleton className="h-10 rounded-lg" />
 
-          {[0, 1, 2, 3, 4].map((band) => (
-            <section
-              key={band}
-              className="grid gap-2 rounded-xl border border-l-4 border-border bg-card/40 p-3"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <Skeleton className="h-5 w-24 rounded" />
-                <Skeleton className="h-5 w-20 rounded" />
-              </div>
-              {/* Two cards in the first band, one in the rest — an even three
-                  down every band reads as a table, which the board is not. */}
-              {(band === 0 ? [0, 1] : [0]).map((card) => (
-                <div
-                  key={card}
-                  className="grid gap-2 rounded-lg border border-border bg-card px-3 py-2.5"
-                >
-                  <div className="flex items-baseline justify-between gap-3">
-                    <Skeleton className="h-4 w-40 rounded" />
-                    <Skeleton className="h-4 w-24 rounded" />
-                  </div>
-                  <Skeleton className="h-3 w-56 rounded" />
+          {/* All / Needs info / Mine. 24px, and it comes second. */}
+          <div className="flex flex-wrap items-center gap-1">
+            <Skeleton className="h-6 w-12 rounded-full" />
+            <Skeleton className="h-6 w-24 rounded-full" />
+            <Skeleton className="h-6 w-14 rounded-full" />
+          </div>
+
+          <div className="grid gap-3">
+            {[0, 1, 2, 3, 4].map((band) => (
+              <section
+                key={band}
+                className="grid gap-2 rounded-xl border border-l-4 border-border bg-card/40 p-3"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <Skeleton className="h-5 w-24 rounded" />
+                  <Skeleton className="h-5 w-28 rounded" />
                 </div>
-              ))}
-            </section>
-          ))}
+                {/* Four in the first band, one in the rest. The first is the
+                    only one inside the fold, so it is the only one whose count
+                    changes what anybody sees. */}
+                {(band === 0 ? [0, 1, 2, 3] : [0]).map((card) => (
+                  <div
+                    key={card}
+                    className="grid h-[108px] content-center gap-2 rounded-lg border border-border bg-card px-3 py-2.5"
+                  >
+                    <div className="flex items-baseline justify-between gap-3">
+                      <Skeleton className="h-5 w-44 rounded" />
+                      <Skeleton className="h-5 w-24 rounded" />
+                    </div>
+                    <Skeleton className="h-4 w-64 rounded" />
+                  </div>
+                ))}
+              </section>
+            ))}
+          </div>
         </div>
 
+        {/* 385 / 637 / 331 measured. The heights are `min-h` rather than fixed:
+            the settling-up panel in the middle grows with the roster, so a hard
+            height would be right for one trip and wrong for every other. */}
         <aside className="grid content-start gap-4">
-          {[0, 1, 2].map((panel) => (
+          {[
+            { h: "min-h-[385px]", hero: true },
+            { h: "min-h-[637px]", hero: false },
+            { h: "min-h-[331px]", hero: false },
+          ].map((panel, i) => (
             <section
-              key={panel}
-              className="grid gap-2.5 rounded-xl border border-border bg-card p-4"
+              key={i}
+              className={`grid content-start gap-2.5 rounded-xl border border-border bg-card p-4 ${panel.h}`}
             >
               <div className="flex items-center gap-2">
                 <Skeleton className="size-6 shrink-0 rounded-md" />
                 <Skeleton className="h-4 w-24 rounded" />
               </div>
-              {panel === 0 && <Skeleton className="h-8 w-32 rounded" />}
-              <Skeleton className="h-2 rounded-full" />
+              {panel.hero && <Skeleton className="h-8 w-40 rounded" />}
               <Skeleton className="h-3 w-4/5 rounded" />
-              <Skeleton className="h-3 w-3/5 rounded" />
+              <Skeleton className="h-2 rounded-full" />
+              {[0, 1, 2, 3].map((line) => (
+                <Skeleton key={line} className="h-3 w-full rounded" />
+              ))}
             </section>
           ))}
         </aside>

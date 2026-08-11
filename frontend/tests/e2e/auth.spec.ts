@@ -10,6 +10,7 @@ import { test, expect } from "@playwright/test";
 
 import { STORAGE_STATE } from "../../playwright.config";
 import { account } from "../support/env";
+import { openMenu } from "../support/fixtures";
 
 test.describe("signed out", () => {
   test("TC-A03 password shorter than 6 characters fails client-side", async ({
@@ -199,11 +200,13 @@ test.describe("signing out", () => {
 
     await page.goto("/dashboard");
     // REG-07: opening this menu used to crash, which made sign out unreachable.
-    await page.getByRole("button", { name: "Account menu" }).click();
-    // Sign out is a <button type="submit"> carrying role="menuitem", so it is
-    // NOT reachable via getByRole("button") — the same link/button confusion
-    // REG-02 guards against, seen from the test side.
-    await page.getByRole("menuitem", { name: /sign out/i }).click();
+    //
+    // Through openMenu rather than a bare click: this is a dropdown opened
+    // straight after a navigation, which is the hydration race that makes a
+    // click land and do nothing. Sign out is a <button type="submit"> carrying
+    // role="menuitem", so it is NOT reachable via getByRole("button") — the
+    // same link/button confusion REG-02 guards against, from the test side.
+    await (await openMenu(page, "Account menu", /sign out/i)).click();
 
     await expect(page).toHaveURL(/\/login/, { timeout: 15_000 });
     expect(errors, "the account menu must not log a console error").toEqual([]);
