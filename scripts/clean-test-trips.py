@@ -37,7 +37,22 @@ import urllib.error
 import urllib.request
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-ENV_PATH = os.path.join(SCRIPT_DIR, "..", "frontend", ".env.local")
+
+# Which database this points at is now a real question, not a constant.
+# Development runs against the local stack (.env.local) while CI still runs
+# against the cloud project, whose values are parked in .env.cloud — so
+# "clean the test trips" is ambiguous unless the file is named.
+#
+# The default stays .env.local, because that is what every other tool in the
+# repo reads. GOGO_ENV_FILE is how you reach the other one:
+#
+#     GOGO_ENV_FILE=.env.cloud python scripts/clean-test-trips.py
+#
+# Worth knowing why this exists rather than swapping the two files by hand:
+# a hand-swap that dies between the two `mv`s leaves .env.local holding the
+# cloud values, and the next `npm run dev` then quietly writes to production.
+ENV_NAME = os.environ.get("GOGO_ENV_FILE", ".env.local")
+ENV_PATH = os.path.join(SCRIPT_DIR, "..", "frontend", ENV_NAME)
 
 # Every name passed to createTrip()/createTripFixture() across the suite.
 # Sorted by spec so the next person can diff it against the source quickly.
