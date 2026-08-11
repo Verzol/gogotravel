@@ -39,11 +39,23 @@ export async function proxy(request: NextRequest) {
     },
   );
 
-  // Do not put anything between createServerClient and getUser — getUser is
-  // what refreshes an expired token and writes the new cookies onto `response`.
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // Do not put anything between createServerClient and this call — it is what
+  // refreshes an expired token and writes the new cookies onto `response`.
+  //
+  // **That is still true of `getClaims()`, which is the only reason it could
+  // replace `getUser()` here.** It reads the session first, and `getSession()`
+  // compares `expires_at` against `EXPIRY_MARGIN_MS` and calls
+  // `_callRefreshToken` when the token is stale — so the refresh, and the
+  // `setAll` above that persists it, both still happen. A verification that
+  // skipped the session read would have silently stopped renewing anybody's
+  // login, and it would not have shown up until an hour into a session.
+  //
+  // What it no longer does is ask the Auth server: the signature is checked
+  // against a cached JWKS instead, which is ~58ms per request that this route
+  // used to pay on literally every navigation, image request and RSC fetch the
+  // matcher below covers. See lib/auth/session.ts for the security trade.
+  const { data } = await supabase.auth.getClaims();
+  const user = data?.claims ?? null;
 
   const { pathname, search } = request.nextUrl;
 
