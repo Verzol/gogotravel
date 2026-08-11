@@ -67,45 +67,71 @@
 }
 
 :root {
-  /* Warm sand neutrals + stamped-ink teal. */
-  --background: oklch(0.988 0.005 95);
-  --foreground: oklch(0.22 0.02 210);
+  /* Cool neutral surfaces + avocado.
+   *
+   * Settled 2026-08-07, and the intermediate step is worth recording because it
+   * was wrong in an instructive way. The palette went warm first — sand
+   * background, brown-grey ink, celadon primary — on the reasoning that a warm
+   * field reads softer than a cold one. It does. It also **reads vintage**: warm
+   * cream under a serif display face is a 1970s travel poster, and that was not
+   * the brief. The soft feeling was never coming from the hue; it comes from the
+   * radius, the shadow and the spacing, which did not change.
+   *
+   * So the neutrals are near-achromatic with a slight cool cast (hue 250–258,
+   * chroma ≤ 0.007) and the colour lives entirely in the primary. Cards ARE pure
+   * white again — that was the other half of the warm experiment, and against a
+   * cool grey page a white card lifts rather than glares.
+   *
+   * The primary is avocado, and it is NOT terracotta and NOT teal for the same
+   * reason: `--category-food` is oklch(0.58 0.10 45), so a primary in hue 30–60
+   * is indistinguishable from the Food tag on the timeline. Avocado at 132 sits
+   * 23° from `--category-stay` (155) — the closest call in the file, and the
+   * reason to check `status-badge.tsx` before nudging either. */
+  --background: oklch(0.976 0.003 250);
+  --foreground: oklch(0.235 0.014 255);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.22 0.02 210);
+  --card-foreground: oklch(0.235 0.014 255);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.22 0.02 210);
-  --primary: oklch(0.48 0.09 195);
-  --primary-foreground: oklch(0.985 0.005 95);
-  --secondary: oklch(0.955 0.010 90);
-  --secondary-foreground: oklch(0.30 0.03 200);
-  --muted: oklch(0.96 0.008 90);
-  --muted-foreground: oklch(0.52 0.02 200);
-  --accent: oklch(0.955 0.012 88);
-  --accent-foreground: oklch(0.26 0.03 200);
+  --popover-foreground: oklch(0.235 0.014 255);
+  --primary: oklch(0.505 0.078 132);
+  --primary-foreground: oklch(0.99 0.004 250);
+  --secondary: oklch(0.955 0.005 250);
+  --secondary-foreground: oklch(0.31 0.016 255);
+  --muted: oklch(0.958 0.004 250);
+  --muted-foreground: oklch(0.515 0.014 255);
+  --accent: oklch(0.955 0.006 250);
+  --accent-foreground: oklch(0.27 0.016 255);
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.90 0.010 90);
-  --input: oklch(0.90 0.010 90);
-  --ring: oklch(0.48 0.09 195);
+  --border: oklch(0.902 0.005 250);
+  /* Darker than --border on purpose: a field's edge is an affordance and a
+   * card's edge is a rule. Still short of the 3:1 that WCAG 1.4.11 would want
+   * for a control boundary — reaching it needs a heavy grey outline that works
+   * against the soft look, so the focus --ring (6.5:1) carries the affordance. */
+  --input: oklch(0.855 0.007 250);
+  --ring: oklch(0.505 0.078 132);
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
   --radius: 0.625rem;
-  --sidebar: oklch(0.972 0.008 90);
-  --sidebar-foreground: oklch(0.22 0.02 210);
-  --sidebar-primary: oklch(0.48 0.09 195);
-  --sidebar-primary-foreground: oklch(0.985 0.005 95);
-  --sidebar-accent: oklch(0.955 0.012 88);
-  --sidebar-accent-foreground: oklch(0.26 0.03 200);
-  --sidebar-border: oklch(0.90 0.010 90);
-  --sidebar-ring: oklch(0.48 0.09 195);
+  --sidebar: oklch(0.968 0.004 250);
+  --sidebar-foreground: oklch(0.235 0.014 255);
+  --sidebar-primary: oklch(0.505 0.078 132);
+  --sidebar-primary-foreground: oklch(0.99 0.004 250);
+  --sidebar-accent: oklch(0.955 0.006 250);
+  --sidebar-accent-foreground: oklch(0.27 0.016 255);
+  --sidebar-border: oklch(0.902 0.005 250);
+  --sidebar-ring: oklch(0.505 0.078 132);
 
   --signal: oklch(0.80 0.14 75);
   --signal-foreground: oklch(0.26 0.05 60);
-  --status-idea: oklch(0.60 0.015 200);
+  --status-idea: oklch(0.535 0.013 255);
   --status-maybe: oklch(0.80 0.14 75);
-  --status-confirmed: oklch(0.48 0.09 195);
+  /* Equal to --primary, and that identity is load-bearing: status-badge draws
+   * the confirmed pill from it and budget-rail uses it for a positive net. It
+   * moves with --primary or the confirmed state drifts off-brand. */
+  --status-confirmed: oklch(0.505 0.078 132);
 
   --category-food: oklch(0.58 0.10 45);
   --category-sightseeing: oklch(0.55 0.09 235);
@@ -114,43 +140,47 @@
 }
 
 .dark {
-  --background: oklch(0.19 0.015 215);
-  --foreground: oklch(0.96 0.006 90);
-  --card: oklch(0.235 0.018 215);
-  --card-foreground: oklch(0.96 0.006 90);
-  --popover: oklch(0.235 0.018 215);
-  --popover-foreground: oklch(0.96 0.006 90);
-  --primary: oklch(0.72 0.10 190);
-  --primary-foreground: oklch(0.18 0.02 215);
-  --secondary: oklch(0.29 0.018 215);
-  --secondary-foreground: oklch(0.96 0.006 90);
-  --muted: oklch(0.29 0.018 215);
-  --muted-foreground: oklch(0.71 0.015 200);
-  --accent: oklch(0.30 0.020 215);
-  --accent-foreground: oklch(0.96 0.006 90);
+  /* Same neutral axis as light, one hue (258) all the way down, so dark mode is
+   * the same product with the lights off rather than a second palette. The
+   * primary lifts to L 0.765 because avocado at the light theme's 0.505 is mud
+   * on a dark card — the hue is held, the lightness is what moves. */
+  --background: oklch(0.192 0.011 258);
+  --foreground: oklch(0.958 0.004 250);
+  --card: oklch(0.242 0.013 258);
+  --card-foreground: oklch(0.958 0.004 250);
+  --popover: oklch(0.242 0.013 258);
+  --popover-foreground: oklch(0.958 0.004 250);
+  --primary: oklch(0.765 0.092 134);
+  --primary-foreground: oklch(0.19 0.02 258);
+  --secondary: oklch(0.30 0.013 258);
+  --secondary-foreground: oklch(0.958 0.004 250);
+  --muted: oklch(0.30 0.013 258);
+  --muted-foreground: oklch(0.725 0.012 255);
+  --accent: oklch(0.312 0.015 258);
+  --accent-foreground: oklch(0.958 0.004 250);
   --destructive: oklch(0.704 0.191 22.216);
   --border: oklch(1 0 0 / 12%);
   --input: oklch(1 0 0 / 16%);
-  --ring: oklch(0.72 0.10 190);
+  --ring: oklch(0.765 0.092 134);
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.235 0.018 215);
-  --sidebar-foreground: oklch(0.96 0.006 90);
-  --sidebar-primary: oklch(0.72 0.10 190);
-  --sidebar-primary-foreground: oklch(0.18 0.02 215);
-  --sidebar-accent: oklch(0.30 0.020 215);
-  --sidebar-accent-foreground: oklch(0.96 0.006 90);
+  --sidebar: oklch(0.242 0.013 258);
+  --sidebar-foreground: oklch(0.958 0.004 250);
+  --sidebar-primary: oklch(0.765 0.092 134);
+  --sidebar-primary-foreground: oklch(0.19 0.02 258);
+  --sidebar-accent: oklch(0.312 0.015 258);
+  --sidebar-accent-foreground: oklch(0.958 0.004 250);
   --sidebar-border: oklch(1 0 0 / 12%);
-  --sidebar-ring: oklch(0.72 0.10 190);
+  --sidebar-ring: oklch(0.765 0.092 134);
 
   --signal: oklch(0.82 0.14 78);
   --signal-foreground: oklch(0.22 0.04 60);
-  --status-idea: oklch(0.70 0.015 205);
+  --status-idea: oklch(0.715 0.012 255);
   --status-maybe: oklch(0.82 0.14 78);
-  --status-confirmed: oklch(0.72 0.10 190);
+  --status-confirmed: oklch(0.765 0.092 134);
 
   --category-food: oklch(0.78 0.09 45);
   --category-sightseeing: oklch(0.78 0.08 235);
@@ -168,6 +198,19 @@
   html {
     @apply font-sans;
   }
+  /*
+   * The display face pins nothing, and that is deliberate.
+   *
+   * There used to be a `font-variation-settings` rule here holding Fraunces'
+   * SOFT and WONK axes. Bricolage Grotesque has neither, and a
+   * `font-variation-settings` naming axes a font does not have is not a no-op —
+   * the property resets every axis it does not mention back to default, so it
+   * would quietly cancel the optical sizing below.
+   *
+   * `opsz` is left on `font-optical-sizing: auto` (the default), so a 32px trip
+   * name gets the display cut and a `text-base` CardTitle gets the text cut with
+   * nothing to configure. `wdth` defaults to 100, its widest.
+   */
   /* Times, dates, currency and tokens align in a column wherever they appear. */
   .tabular {
     font-variant-numeric: tabular-nums;

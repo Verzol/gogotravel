@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
-import { requireTripRole } from "@/lib/auth/guard";
+import { requireOpenBudget, requireTripRole } from "@/lib/auth/guard";
 import { createClient } from "@/lib/supabase/server";
 import { parseAmountToCents } from "@/lib/format";
 import { actionFailed, parseForm, type FormState } from "@/lib/forms";
@@ -49,6 +49,9 @@ export async function recordContribution(
 
   const auth = await requireTripRole(parsed.data.tripId, ["owner", "editor", "viewer"]);
   if (!auth.ok) return auth.state;
+
+  const open = await requireOpenBudget(parsed.data.tripId);
+  if (!open.ok) return open.state;
 
   if (auth.role !== "owner" && parsed.data.userId !== auth.userId) {
     return {
@@ -107,6 +110,9 @@ export async function deleteContribution(
 
   const auth = await requireTripRole(parsed.data.tripId, ["owner", "editor", "viewer"]);
   if (!auth.ok) return auth.state;
+
+  const open = await requireOpenBudget(parsed.data.tripId);
+  if (!open.ok) return open.state;
 
   const supabase = await createClient();
   const { data: existing } = await supabase

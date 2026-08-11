@@ -16,6 +16,7 @@ import { expect, test } from "@playwright/test";
 import { STORAGE_STATE } from "../../playwright.config";
 import { account } from "../support/env";
 import {
+  chooseOption,
   createInviteLink,
   createTrip,
   deleteTrip,
@@ -376,13 +377,13 @@ test.describe("members", () => {
       const guest = await joinAs(browser, page, trip.id, "editor");
       try {
         await guest.page.goto(`/trips/${trip.id}/members`);
-        await guest.page.getByLabel("Your attendance").selectOption("maybe");
+        await chooseOption(guest.page, guest.page.getByLabel("Your attendance"), "maybe");
         await expect(
           guest.page.locator(MEMBER_ROW).filter({ hasText: "Maybe" }),
         ).toHaveCount(1);
 
         await guest.page.reload();
-        await expect(guest.page.getByLabel("Your attendance")).toHaveValue("maybe");
+        await expect(guest.page.getByLabel("Your attendance")).toContainText("Maybe");
 
         // "Visible to others" is the half that matters for a group tool — a
         // value that only persists for its author tells nobody anything.
@@ -492,7 +493,7 @@ test.describe("members", () => {
         ).toHaveCount(1);
 
         await guest.page.goto(`/trips/${trip.id}/members`);
-        await guest.page.getByLabel("Your attendance").selectOption("no");
+        await chooseOption(guest.page, guest.page.getByLabel("Your attendance"), "no");
         // Wait for the write to land before reading it back on the other
         // session. The control saves in a transition, so navigating straight
         // away races it.

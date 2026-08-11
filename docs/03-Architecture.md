@@ -41,7 +41,7 @@
 | **Realtime**           | Supabase Realtime                                | Live updates via Postgres change subscriptions. Deferred past Phase 1, not yet wired |
 | **Authorization**      | Server actions, with RLS underneath              | Product rules in the action; RLS enforces members-only as a backstop (§5.0)         |
 | **Maps**               | Mapbox GL JS (or MapLibre + a geocoder)          | Pins, geocoding; generous free tier. Phase 2, not built                              |
-| **Hosting**            | Vercel                                           | Push-to-deploy; free tier fits validation                                            |
+| **Hosting**            | Vercel, **deployed beside `ap-southeast-1`**   | Push-to-deploy; free tier fits validation. The region is not a detail — the server must sit next to the database or every page pays five trans-Pacific round trips per request (§8.1) |
 | **File storage**       | Supabase Storage                                 | Cover images, avatars, not yet used                                                  |
 | **Testing**            | Playwright                                       | End to end only, no unit runner. See §7.2                                           |
 | **CI**                 | GitHub Actions                                   | Runs the Playwright suite on every push/PR. See §7.2                                |
@@ -233,10 +233,16 @@ Tables ship with the phase that needs them, not up front. Check `supabase/migrat
 ```mermaid
 flowchart LR
     P0["Phase 0<br/>auth.users → users"] --> P1["Phase 1<br/>trips · trip_members<br/>trip_invites · days · activities"]
-    P1 --> P2["Phase 2<br/>expenses · expense_shares"]
+    P1 --> P2["Phase 2<br/>expenses · expense_shares<br/>fund_contributions · settlements<br/>payment_details"]
     P2 --> P3["Phase 3<br/>places<br/>activities.place_id"]
     P3 --> P4["Phase 4<br/>votes · comments<br/>public share projection"]
 ```
+
+Phase 2 also adds three columns to `trips` rather than tables of their own — `budget_cents`,
+`deposit_per_head_cents` and `budget_closed_at` for the money, each a single scalar per trip that
+every reader already holds the row for. `budget_closed_at` is the only one with enforcement behind
+it: a guard trigger on the four money tables refuses writes while it is set, because a lock that
+only lives in the server action is not a lock for anyone reaching PostgREST directly (TC-E17).
 
 Feature/phase priority (which phase ships when, and why) lives in `02-PRD.md` §4.
 
@@ -365,6 +371,34 @@ Conventions to follow for every new table, each one a real Postgres/Supabase pit
 | `proxy.ts`        | Session refresh on every request |
 
 A component or page that reaches for the Supabase client now fails lint with an explanation. Two things depend on this: the trust model in §5.0 (the browser cannot write), and the cost of ever leaving Supabase — the blast radius of that migration is those four directories, not the app.
+
+### 5.4 Table privileges are part of the schema (2026-08-10)
+
+§5.0 has three layers — the action, RLS, and triggers for what RLS structurally cannot express. There is a fourth underneath all of them that went unwritten for the whole of Phase 1 and Phase 2: **the API roles need a plain SQL privilege on the table before RLS gets a say.**
+
+Every policy in this schema was written against "the role may touch the table, RLS decides which rows". That was true on the cloud project without any migration saying so, because a Supabase project ships with a default privilege granting `anon`, `authenticated` and `service_role` everything on tables created in `public`. The app ran on that default for its entire life.
+
+The default is neither part of this repository nor stable. Bringing up a local stack on Supabase CLI 2.109.1 produced this:
+
+| `pg_default_acl`, tables created by `postgres` in `public` | `anon` / `authenticated` |
+| --- | --- |
+| cloud project (older bootstrap) | `arwdDxtm` |
+| local stack, CLI 2.109.1 | `Dxtm` |
+
+`Dxtm` is TRUNCATE, REFERENCES, TRIGGER and MAINTAIN — every privilege except the four that matter. The identical migration set therefore produced a working app against cloud and `401` on every read against local.
+
+**Neither check in the repo could see it.** `supabase migration list --linked` matched 19 for 19; `supabase db diff --linked` reported *No schema changes found*. `db diff` compares schema objects, not role privileges, so it will not catch the next one of these either.
+
+The exposure was never local dev. It was that **the cloud project could not have been rebuilt from this repository** — a new project, a region move or a restore into a fresh instance would have come up answering 401 everywhere, with nothing in `supabase/migrations/` to explain why.
+
+`20260810090000_explicit_table_grants.sql` writes the privileges down. It mirrors what cloud already had, so it is a no-op there and changes no behaviour; its `ALTER DEFAULT PRIVILEGES FOR ROLE postgres` is the part that matters going forward, because without it the next Phase 3 `CREATE TABLE` lands with the hardened default and fails as what will look like an RLS bug.
+
+Two things it deliberately does **not** do:
+
+- **It does not tighten anything.** Narrowing the grants would move part of the row-visibility decision out of RLS and into privileges, quietly, inside a commit whose whole purpose was to change nothing. If `anon` should lose INSERT on `expenses`, that deserves its own migration and its own suite-E rows. TC-E03 (`anon cannot read trips`) passes against the local stack *with* these grants, which is the evidence that RLS is still the gate.
+- **It does not grant `private`.** `authenticated` has no USAGE on that schema, and that is load-bearing: it is why a SECURITY INVOKER function calling `private.*` fails 42501, which is the constraint that put the "shares add up" check in a deferrable trigger rather than inside `create_expense` (§6.3).
+
+RPC privileges stay exactly as they were — `EXECUTE` revoked from `anon` and granted to `authenticated` one function at a time (§9). There the privilege *is* the authorization boundary, so it is stated per function on purpose.
 
 ---
 
@@ -584,6 +618,36 @@ CI (`.github/workflows/e2e.yml`) runs on every push and pull request against `ma
 | **Data integrity**          | FKs + cascades, with one exception | Deleting a trip cascades to days/activities/expenses; removing a**member** does *not* cascade into money                |
 | **Cross-table consistency** | Trigger/check constraints          | `activities_sync_trip_id` already does this for `activities.trip_id` vs the day it is on. Phase 2's `expenses` carries both `trip_id` and `activity_id` and needs the same treatment |
 
+### 8.1 Latency is a topology property, not a database one (2026-08-10)
+
+The budget page felt slow enough to raise "should we move off Supabase". Measurement says no, and the numbers are worth keeping because the intuition they overturn is a natural one.
+
+**Query complexity is free. Only the round trip is billed.** Against the cloud project, with connection reuse:
+
+| Query | TTFB |
+| --- | --- |
+| `trips?select=id&limit=1` | 199ms |
+| `expenses` + `users` + `expense_shares`, limit 50 | 188ms |
+
+Two joins came back faster than a bare primary-key scan. Postgres contributes ~0ms of that wait; it is all the trip to Singapore and back. So the lever that pays is reducing the *number* of sequential calls, never the cost of a call.
+
+**The project is already in the nearest region.** `db.<ref>.supabase.co` resolves into AWS `ap-southeast-1`, and a control measurement agrees — TCP connect from the development machine is 140ms to Singapore, 212ms to Tokyo, 476ms to us-east-1. The variance is the tell: pings to the Supabase edge over one eight-packet run ran `56, 68, 81, 100, 112, 97, 284, 60` ms, where a healthy VN→SG link sits at 30–40ms flat. **That is a property of the developer's connection, and no hosting decision reaches it.**
+
+**Which makes the request waterfall mostly an artefact of where the server runs.** The budget page issues five sequential steps: `proxy.ts` verifying the JWT, the page verifying it again, `getTripContext`, `getTripBudget` + activities, and the payment details behind them. On a laptop in Vietnam every one of those five crosses the bad link. With the Next server deployed *beside* the database, the browser crosses it once and the five become local hops.
+
+| | budget page | overview |
+| --- | --- | --- |
+| `next dev` + cloud | 765–863ms | 654–858ms |
+| `next dev` + local stack | 1114–1200ms | 470–484ms |
+| `npm run start` + local stack | **292–348ms** | **222–235ms** |
+
+Two readings of that table matter more than the headline:
+
+- **`next dev` is not a measuring instrument.** Dev SSR of the budget page costs ~775ms of CPU against ~170ms for the production build, which is why local came out *slower* than cloud in dev — the render dominated, and eleven Docker containers were competing for the same cores. Any latency claim quoted from `next dev` is describing the compiler.
+- **`auth.getUser()` is now the largest single item, and it is not network.** It costs ~90–100ms against a local database that answers ordinary queries in 5–9ms, because it is GoTrue verifying the JWT and reading the auth schema. Two per request — `proxy.ts`, then `lib/auth/session.ts` — is ~180ms of a ~300ms production page. `cache()` already prevents the second from repeating within one render and cannot dedupe across the proxy boundary. The fix is asymmetric JWT signing keys plus `getClaims()`, which verifies locally against a cached JWKS; the project is still on legacy HS256, so it is not yet available.
+
+**The deployment consequence is the load-bearing one.** Hosting is Vercel (§2), and the app must be deployed to a region beside `ap-southeast-1`. Deploying to a US default region turns each of those five hops into a trans-Pacific one for *every* user, which is strictly worse than the current development experience and would be read as the database being slow.
+
 > Feature/phase roadmap and deferred scope live in `01-BRD.md` §4 and `02-PRD.md` §4, not duplicated here.
 
 ---
@@ -618,6 +682,9 @@ CI (`.github/workflows/e2e.yml`) runs on every push and pull request against `ma
 | Overview is a read model, 2026-07-29 | Derive the recent list from `created_at`/`created_by`; no `trip_events` table                                                     | A summary tab that restates the other tabs is the deadest screen in an app. What earns it a place is time, people and change — and a countdown plus "who added what" already gets most of that from Phase 1 columns, for no schema. The honest cost is that a derived feed shows additions and joins but never deletions or status changes, so the UI must not present itself as a full history. An event table is the upgrade *if people are observed reading the feed*, not because it is more correct |
 | Overview absorbs Members, 2026-07-29 | Nav becomes Overview · Timeline · Map · Budget; Members demotes to a management screen                                            | Members is a top-level tab most people open twice — once to invite, once to see who is coming — while the glanceable half of it (faces, attendance) is exactly what Overview needs. Merging keeps the bottom bar at four on a 390px phone, where a fifth tab leaves ~78px each, and reuses `/trips/[tripId]`, which is currently a bare redirect. The cost is that an organizer's most-used setup screen sits one level deeper, paid back with an Invite action on Overview |
 | Metrics                                        | SQL over own tables (v1)                                                                                                              | Validation-scale; no analytics integration yet                                                                                                                                                                                                                            |
+| Backend, revisited again 2026-08-10 | Keep Supabase; develop against the local stack | "Supabase is too slow, even running SQL is slow" was measured and is not what is happening. A two-join query returns *faster* than a bare `select id limit 1` (188ms vs 199ms) — Postgres contributes ~0ms and the whole wait is one round trip to a project that is already in the nearest region. Moving to self-hosted Postgres or a custom backend buys nothing: it still has to live somewhere, and in `ap-southeast-1` it would be identical. The one thing a rewrite would buy — collapsing five sequential calls into one — is a `SECURITY DEFINER` RPC on the existing database (§8.1) |
+| Local-first development, 2026-08-10 | `frontend/.env.local` points at `supabase start`; `.env.cloud` holds the cloud values | The development machine reaches Singapore in ~140ms with pings swinging to 284ms, and every one of the budget page's five sequential steps crosses that link. Locally the same round trip is 5–9ms. Production build against local: 292–348ms for the budget page. It also removes the cloud's ~2-confirmations-per-hour email limit from account seeding, and lifts the Playwright worker cap from 2 to 4 (95 passed, 0 failed, 5.4 min). CI is unchanged and still runs against cloud, which is what keeps the cloud path tested |
+| Table privileges are schema, 2026-08-10 | `20260810090000_explicit_table_grants.sql` | The app had always relied on a Supabase platform default that no migration stated, and that CLI 2.109.1 has since hardened — so the same migrations produced a working cloud database and a 401-on-everything local one. `supabase db diff` reported no changes across the gap, because it compares schema objects and not role privileges. The real cost was that the cloud project could not be rebuilt from this repo (§5.4) |
 
 ---
 
@@ -673,7 +740,8 @@ What exists in the database right now (Phase 1 spine: trips, members, invites, d
 
 | Item       | State                                                                                                                                                                                |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Migrations | Eleven so far,`supabase/migrations/20260727094000` through `20260729160000`. Six core tables (`users`, `trips`, `trip_members`, `trip_invites`, `days`, `activities`) |
+| Migrations | Twenty,`supabase/migrations/20260727094000` through `20260810090000`. Eleven tables — the six core ones (`users`, `trips`, `trip_members`, `trip_invites`, `days`, `activities`) plus Phase 2's `expenses`, `expense_shares`, `fund_contributions`, `settlements`, `payment_details` |
+| Privileges | `anon`, `authenticated`, `service_role` hold SELECT/INSERT/UPDATE/DELETE on every `public` table, stated explicitly by `20260810090000` and no longer inherited from a platform default (§5.4). RLS is the gate on top. `private` is granted to nobody |
 | RLS        | Enabled on all six tables, membership-scoped (§5.0); helpers in`private`: `is_trip_member`, `is_trip_owner`, `shares_trip_with`                            |
 | Triggers   | `handle_new_user()` on `auth.users`; `trip_members_guard` against self-role-escalation; `activities_sync_trip_id` keeping an activity's `trip_id` true to its day |
 | RPCs       | `join_trip_by_invite`, `create_trip`, `update_trip`, `trip_days_at_risk`, `move_activity` (nullable`p_to_day_id`), `preview_invite`. Revoked from `anon`, granted to `authenticated`         |
@@ -681,7 +749,7 @@ What exists in the database right now (Phase 1 spine: trips, members, invites, d
 
 **Three RPCs are `SECURITY DEFINER`:** `join_trip_by_invite` and `preview_invite`, because an invite holder isn't a member yet and has no RLS read path to the trip; and `create_trip`, for the reason in §9's `create_trip` privilege row. The rest are `SECURITY INVOKER`: they exist for atomicity, not privilege, and RLS still applies inside them. Each hard-codes the identity it acts for (`auth.uid()`), never taking it from a parameter. That's what keeps a definer function from becoming a way to act as someone else, and it's the bar any future one has to clear.
 
-Not built yet: expenses, places, votes, comments, the public share view. Those tables don't exist; check `supabase/migrations/` before assuming otherwise.
+Not built yet: places, votes, comments. Those tables don't exist; check `supabase/migrations/` before assuming otherwise. Expenses and the rest of the Phase 2 money tables landed between `20260804090000` and `20260808090000`.
 
 ---
 

@@ -74,7 +74,7 @@ export function DayRail({
       )}
     >
       <header className="sticky top-14 z-20 -mx-4 flex items-baseline gap-3 border-b border-border bg-background/95 px-4 py-2 backdrop-blur">
-        <span className="tabular rounded bg-muted px-1.5 py-0.5 text-[0.6875rem] font-medium uppercase tracking-wider text-muted-foreground">
+        <span className="tabular rounded bg-muted px-1.5 py-0.5 text-[0.6875rem] font-medium text-muted-foreground">
           Day {index + 1}
         </span>
         <h3 id={`day-${day.id}`} className="font-display text-base font-semibold">
@@ -122,7 +122,7 @@ export function DayRail({
 
           {untimed.length > 0 && (
             <div className="mt-1 grid gap-2.5 rounded-lg border border-dashed border-border bg-muted/20 p-3">
-              <p className="flex items-center gap-1.5 font-mono text-[0.6875rem] uppercase tracking-[0.12em] text-muted-foreground">
+              <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                 <Clock3 className="size-3.5" aria-hidden />
                 No time set
               </p>

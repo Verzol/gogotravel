@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Check, Pencil } from "lucide-react";
+import { Check } from "lucide-react";
 import { toast } from "sonner";
 
 import { setTripDeposit } from "@/app/actions/trips";
@@ -20,51 +20,30 @@ import { cn } from "@/lib/utils";
  * Before a trip the money question is not who owes whom — nothing has been
  * spent yet, so every balance is zero and the whole settling-up panel has
  * nothing to say. The question is whether everyone has paid their share of the
- * deposit, and until now the only way to answer it was to read the contribution
+ * deposit, and the only way to answer it otherwise is to read the contribution
  * list and do the arithmetic per person.
  *
  * So this is a checklist, not a ledger. It reads the fund contributions that
- * are already on the page and compares each person's total against one target,
- * and it disappears entirely when no target is set — which is most trips, and
- * is the honest default rather than a panel nagging to be filled in.
+ * are already on the page and compares each person's total against one target.
+ *
+ * **These pieces are halves, not a panel.** A deposit is a target for fund
+ * contributions and nothing else — the docstring here has said so since it was
+ * written — but it used to render as its own card beside the fund's card, so
+ * one pot arrived on screen as two systems with two visual languages and no
+ * stated relationship. PotPanel is where they are one thing again; this file
+ * keeps the arithmetic and the roster.
  *
  * Per head rather than a total: that is the number people are actually asked
  * for, and a total would have to be divided by a headcount that keeps moving
  * while members are still joining.
  */
-export function DepositPanel({
-  tripId,
-  depositPerHeadCents,
-  members,
-  contributions,
-  currency,
-  viewerId,
-  canEdit,
-}: {
-  tripId: string;
-  depositPerHeadCents: number | null;
-  members: MemberWithProfile[];
-  contributions: FundContribution[];
-  currency: string;
-  viewerId: string;
-  canEdit: boolean;
-}) {
-  const [editing, setEditing] = useState(false);
 
-  // Nothing to show and nobody to nag. The organizer still gets a way in, via
-  // the quiet control on the spend meter's sibling below.
-  if (depositPerHeadCents === null) {
-    return canEdit ? (
-      <DepositField
-        tripId={tripId}
-        depositPerHeadCents={null}
-        currency={currency}
-        open={editing}
-        onOpen={setEditing}
-      />
-    ) : null;
-  }
-
+/** What each person has put in, and who is still short of the target. */
+export function depositStanding(
+  members: MemberWithProfile[],
+  contributions: FundContribution[],
+  depositPerHeadCents: number,
+) {
   const paidBy = new Map<string, number>();
   for (const contribution of contributions) {
     paidBy.set(
@@ -80,97 +59,100 @@ export function DepositPanel({
     (member) => (paidBy.get(member.user_id) ?? 0) < depositPerHeadCents,
   );
 
+  return { paidBy, asked, outstanding };
+}
+
+/** "2,000,000 each · waiting on 1 person" — the deposit in one line. */
+export function DepositSummary({
+  depositPerHeadCents,
+  members,
+  contributions,
+  currency,
+}: {
+  depositPerHeadCents: number;
+  members: MemberWithProfile[];
+  contributions: FundContribution[];
+  currency: string;
+}) {
+  const { outstanding } = depositStanding(members, contributions, depositPerHeadCents);
+
   return (
-    <section
-      data-testid="deposit-panel"
-      className="grid gap-2 rounded-xl border border-border bg-card p-4"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="font-mono text-[0.6875rem] font-medium uppercase tracking-[0.14em] text-muted-foreground">
-          Deposits
-        </h2>
-        {canEdit && !editing && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => setEditing(true)}
-            aria-label="Change the deposit"
-            className="text-muted-foreground"
-          >
-            <Pencil className="size-3.5" aria-hidden />
-          </Button>
-        )}
-      </div>
-
-      <p className="text-xs text-muted-foreground">
-        <span className="tabular font-medium text-foreground">
-          {formatCents(depositPerHeadCents, currency)}
-        </span>{" "}
-        each ·{" "}
-        {outstanding.length === 0 ? (
-          <span data-testid="deposit-status">everyone has paid</span>
-        ) : (
-          <span data-testid="deposit-status">
-            waiting on {pluralize(outstanding.length, "person", "people")}
-          </span>
-        )}
-      </p>
-
-      <ul className="grid gap-1" data-testid="deposit-list">
-        {asked.map((member) => {
-          const paid = paidBy.get(member.user_id) ?? 0;
-          const done = paid >= depositPerHeadCents;
-          const isViewer = member.user_id === viewerId;
-
-          return (
-            <li
-              key={member.user_id}
-              data-testid="deposit-row"
-              data-paid={done ? "true" : undefined}
-              className="flex items-center gap-2 text-sm"
-            >
-              <span
-                aria-hidden
-                className={cn(
-                  "grid size-4 shrink-0 place-items-center rounded-full border",
-                  done
-                    ? "border-status-confirmed bg-status-confirmed/15 text-status-confirmed"
-                    : "border-dashed border-border",
-                )}
-              >
-                {done && <Check className="size-2.5" />}
-              </span>
-              <span className="min-w-0 truncate">
-                {isViewer ? "You" : displayNameOf(member.user)}
-              </span>
-              <span
-                className={cn(
-                  "tabular ml-auto text-xs",
-                  done ? "text-muted-foreground" : "text-foreground",
-                )}
-              >
-                {/* What is still wanted, not what has arrived: a checklist is
-                    read for what is left on it. */}
-                {done
-                  ? formatCents(paid, currency)
-                  : `${formatCents(depositPerHeadCents - paid, currency)} to go`}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-
-      {editing && (
-        <DepositField
-          tripId={tripId}
-          depositPerHeadCents={depositPerHeadCents}
-          currency={currency}
-          open
-          onOpen={setEditing}
-        />
+    <p className="text-[0.8125rem] text-muted-foreground" data-testid="deposit-panel">
+      <span className="tabular font-medium text-foreground">
+        {formatCents(depositPerHeadCents, currency)}
+      </span>{" "}
+      each ·{" "}
+      {outstanding.length === 0 ? (
+        <span data-testid="deposit-status">everyone has paid</span>
+      ) : (
+        <span data-testid="deposit-status">
+          waiting on {pluralize(outstanding.length, "person", "people")}
+        </span>
       )}
-    </section>
+    </p>
+  );
+}
+
+/** The checklist itself: one row per person being asked. */
+export function DepositRoster({
+  depositPerHeadCents,
+  members,
+  contributions,
+  currency,
+  viewerId,
+}: {
+  depositPerHeadCents: number;
+  members: MemberWithProfile[];
+  contributions: FundContribution[];
+  currency: string;
+  viewerId: string;
+}) {
+  const { paidBy, asked } = depositStanding(members, contributions, depositPerHeadCents);
+
+  return (
+    <ul className="grid gap-1" data-testid="deposit-list">
+      {asked.map((member) => {
+        const paid = paidBy.get(member.user_id) ?? 0;
+        const done = paid >= depositPerHeadCents;
+        const isViewer = member.user_id === viewerId;
+
+        return (
+          <li
+            key={member.user_id}
+            data-testid="deposit-row"
+            data-paid={done ? "true" : undefined}
+            className="flex items-center gap-2 text-sm"
+          >
+            <span
+              aria-hidden
+              className={cn(
+                "grid size-4 shrink-0 place-items-center rounded-full border",
+                done
+                  ? "border-status-confirmed bg-status-confirmed/15 text-status-confirmed"
+                  : "border-dashed border-border",
+              )}
+            >
+              {done && <Check className="size-2.5" />}
+            </span>
+            <span className="min-w-0 truncate">
+              {isViewer ? "You" : displayNameOf(member.user)}
+            </span>
+            <span
+              className={cn(
+                "tabular ml-auto text-xs",
+                done ? "text-muted-foreground" : "text-foreground",
+              )}
+            >
+              {/* What is still wanted, not what has arrived: a checklist is
+                  read for what is left on it. */}
+              {done
+                ? formatCents(paid, currency)
+                : `${formatCents(depositPerHeadCents - paid, currency)} to go`}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -181,7 +163,7 @@ export function DepositPanel({
  * recorded on components/budget/expense-dialog.tsx: React resets a form once
  * its action returns, refused or not.
  */
-function DepositField({
+export function DepositField({
   tripId,
   depositPerHeadCents,
   currency,
@@ -230,7 +212,9 @@ function DepositField({
         data-testid="set-deposit"
         className="justify-self-start text-xs text-muted-foreground"
       >
-        Set a deposit per person
+        {depositPerHeadCents === null
+          ? "Set a deposit per person"
+          : "Change the deposit"}
       </Button>
     );
   }

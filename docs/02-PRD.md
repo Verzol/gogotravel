@@ -235,12 +235,37 @@ flowchart LR
 | AC1 | Any member, viewers included, can add an expense with amount, payer and title | UC-22 |
 | AC2 | An expense can split equally, among a subset, or by custom amounts | UC-23 |
 | AC3 | Shares sum exactly to the amount; non-summing custom splits and amounts at or below zero are rejected | UC-22, UC-23 |
-| AC4 | The budget view shows total trip cost and cost per person | UC-25 |
+| AC4 | The budget view shows total trip cost and cost per person | UC-25, UC-56 |
 | AC5 | Each member sees their balance, or "settled up" at zero | UC-25 |
 | AC6 | A settlement summary shows the minimal set of transactions | UC-26 |
 | AC7 | An expense can optionally link to an activity so timeline items show cost | UC-22 |
 | AC8 | Balances stay correct after a member involved in expenses is removed | UC-24, UC-11 |
 | AC9 | Editing or deleting an expense recomputes shares and balances | UC-24 |
+| AC10 | The budget can be closed once the money is finished, and reopened | UC-57 |
+| AC11 | An expense can record a unit price and a quantity; the app multiplies them into the total | UC-58 |
+| AC12 | An expense can carry a free-text note beside what it was for | UC-59 |
+
+> **On AC11, "quantity".** It is **how many units were bought, and never how
+> many people are sharing them**. Five hired motorbikes between ten people is a
+> quantity of 5 and a ten-way split, and the one case where the two match — ten
+> coach seats for ten people — is a coincidence rather than a rule. Nothing in
+> the split reads this column, and nothing may start to.
+>
+> The unit price is *provenance*, not money: `amount_cents` remains the only
+> total anything derives from, and the two are allowed to disagree, because a
+> price quoted in March is not wrong in August just because the bill came to
+> something else. Which total the multiplication lands in depends on the row —
+> the estimate while it is still a plan, the amount once it is money — and that
+> is the only rule in AC11 worth remembering.
+
+> **On AC4, "cost per person".** This is a *forecast*, not anybody's share, and
+> the wording on screen has to keep saying so. The first implementation averaged
+> everything logged over everyone attending and called it "per head" — which on
+> any subset or custom split was a wrong number in large type, so it was removed
+> and AC4 went unmet for a while. What satisfies it now divides the budget where
+> one is set, and everything logged plus everything still estimated otherwise.
+> A member's actual position is AC5, and it is a different number arrived at a
+> different way.
 
 ### F7 — Group Decisions
 

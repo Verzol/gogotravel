@@ -14,6 +14,7 @@ import {
   addActivity,
   addIdea,
   addTimedActivity,
+  chooseOption,
   createTrip,
   deleteTrip,
   joinAs,
@@ -80,7 +81,7 @@ test.describe("timeline", () => {
       await page.getByLabel("Title").fill("Đại Nội");
       await page.getByLabel("Starts").fill("09:00");
       await page.getByLabel("Ends").fill("11:30");
-      await page.getByLabel("Category").selectOption("sightseeing");
+      await chooseOption(page, page.getByLabel("Category"), "sightseeing");
       await page.getByLabel("Notes").fill("Buy tickets at the south gate.");
       await page.getByRole("button", { name: "Add activity" }).click();
 
@@ -137,7 +138,7 @@ test.describe("timeline", () => {
       await card.getByRole("button", { name: /^Edit / }).click();
       await page.getByLabel("Title").fill("Đông Ba market");
       await page.getByLabel("Starts").fill("18:00");
-      await page.getByLabel("Category").selectOption("food");
+      await chooseOption(page, page.getByLabel("Category"), "food");
       await page.getByRole("button", { name: "Save changes" }).click();
 
       const edited = page.locator(TICKET, { hasText: "Đông Ba market" });

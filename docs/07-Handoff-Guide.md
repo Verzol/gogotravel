@@ -27,7 +27,7 @@ Yes, and Phase 2 with it. Verified 2026-08-03:
 | --- | --- |
 | `npm run build` | passes (Next.js 16.2.12, TypeScript clean) |
 | `npm run lint` | 0 errors, 1 warning (unused `_role`, a deliberate placeholder — `_balances` went when `lib/settlement.ts` stopped being a stub) |
-| `supabase migration list --linked` | all 14 migrations applied on the cloud project: 12 for Phase 1, 2 for Phase 2 |
+| `supabase migration list --linked` | all 19 migrations applied on the cloud project: 12 for Phase 1, 7 for Phase 2 (re-verified 2026-08-08, after `20260808090000` line items) |
 | Playwright suite | see §1.2 |
 
 ### 1.1 The thing that used to block the handoff — resolved
@@ -147,9 +147,32 @@ re-run.
 | --- | --- | --- | --- |
 | Node | 24 | everything | `sync-scope-sheet.mjs` and `format-test-sheet.mjs` call `process.loadEnvFile()`, which needs Node 20.12 or later. CI pins 24. |
 | npm | ships with Node | | Run every `npm` and `next` command from `frontend/`. There is no root `package.json`. |
-| Supabase CLI | 2.x | migrations, `npm run gen:types` | Run every `supabase` command from `supabase/`. |
+| Supabase CLI | 2.x | migrations, `npm run gen:types`, **the local stack** | Run every `supabase` command from `supabase/`. |
+| Docker | any recent | `supabase start` | Development runs against a local Supabase stack (§3.2a). Docker Desktop must be *running*, not merely installed — `supabase start` fails at the daemon otherwise. First run pulls ~10GB of images. |
 | Python | 3.x | `scripts/seed-test-accounts.py`, `scripts/clean-test-trips.py` | Standard library only (`urllib`, `json`). Nothing to `pip install`. |
 | Playwright browsers | | the test suite | `npx playwright install chromium`, chromium only. The `mobile-390` project deliberately forces `browserName: "chromium"` because the iPhone 14 descriptor defaults to webkit, which is not installed. |
+
+### 3.2a Develop against the local stack (2026-08-10)
+
+```bash
+cd supabase && supabase start          # prints API_URL and ANON_KEY
+cd ../frontend && cp .env.local .env.cloud   # keep the cloud values
+# point NEXT_PUBLIC_SUPABASE_URL / _ANON_KEY at what supabase start printed
+cd .. && python scripts/seed-test-accounts.py
+```
+
+Swapping `.env.local` and `.env.cloud` is the whole of switching between the two databases. Both are gitignored.
+
+**Why, in one line:** one PostgREST round trip costs 120–200ms against the cloud project and 5–9ms against local, and the budget page makes five of them in sequence. `03-Architecture.md` §8.1 has the measurements and the reasoning, including why this is a property of the network link and not of Supabase.
+
+Four things that will otherwise surprise you:
+
+- **The two databases do not share data.** Local comes up from `supabase/migrations/` and there is no `seed.sql`, so it is empty. Real trips stay on cloud.
+- **Accounts are per-database, and `supabase db reset` wipes them.** Re-running `seed-test-accounts.py` is the normal move afterwards, not a repair. Locally all three land in one pass — `[auth.email] enable_confirmations = false` in `config.toml` means no confirmation is sent, so the cloud's ~2-per-hour email limit does not apply. Mail, when something does send it, goes to Mailpit on `54324`.
+- **`E2E_OWNER_USER_ID` and the other fixture ids name cloud rows.** They mean nothing against local; blank them or refill them from the local database.
+- **Tests share whatever `.env.local` says.** Playwright starts `npm run dev`, and Next reads `.env.local` itself — so there is no way to run the app against local while the suite hits cloud. Do not try to split them with `.env.test.local` either: `playwright.config.ts` loads it *after* `.env.local`, and `process.loadEnvFile` does not overwrite a variable that is already set, so it can only add new keys. Local dev and local tests go together; **CI is what keeps the cloud path tested**, and it is unaffected because it supplies the same names as real environment variables.
+
+Local also lifts the Playwright worker cap from 2 to 4 — the cap was a cloud-latency ceiling, not a property of the specs. CI stays at 2.
 
 ### 3.2 `frontend/.env.local`
 
@@ -159,8 +182,8 @@ nothing reads a shell environment variable locally.
 
 | Variable | Required? | Source | What breaks without it |
 | --- | --- | --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL` | yes | Supabase, Settings, API | The app does not run at all |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | yes | same page | Same |
+| `NEXT_PUBLIC_SUPABASE_URL` | yes | `supabase start` for local (§3.2a); Supabase, Settings, API for cloud | The app does not run at all |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | yes | same | Same. The local one is the CLI's fixed demo key and is public by design |
 | `E2E_OWNER_EMAIL` / `_PASSWORD` | for tests | `seed-test-accounts.py` | Most browser specs skip |
 | `E2E_EDITOR_EMAIL` / `_PASSWORD` | for tests | same | TC-A12 and the role specs skip |
 | `E2E_VIEWER_EMAIL` / `_PASSWORD` | for tests | same | Every role-pass spec skips |
@@ -476,3 +499,63 @@ RPC that nobody had asked for.
    release finds no droppable and the drop silently does nothing, which is
    indistinguishable from a press that never became a drag. `dragCard` waits for
    the board's own live region to announce "is over X" before letting go.
+
+---
+
+## 8. The plan table (2026-08-08)
+
+The budget screen was rebuilt once for *gesture* (§7, 2026-08-05) and once for
+*order* (the IA pass on 2026-08-06). This third pass is about **what a row
+is**, and it came from the owner putting the app beside the artefact it
+replaces: a shared trip spreadsheet with columns for unit price, quantity and
+a note, and a total at the bottom that adds up.
+
+Migration **`20260808090000`** is what came out of it — `unit_cents`,
+`quantity` and `note` on `expenses`. All three are inert by design:
+`amount_cents` is still the only total anything derives from, and none of the
+three is read by `inLedger`, `sharesFor` or the `expense_shares_add_up`
+trigger. The one rule to hold on to is where the multiplication *lands*: an
+unpriced row is a plan, so it feeds `estimated_cents` through a plain UPDATE;
+a priced row is money, so it feeds `amount_cents` through `update_expense` and
+re-splits in the same breath (`setExpenseLine`).
+
+**`quantity` is never a headcount.** Five hired motorbikes between ten people
+is a quantity of 5 and a ten-way split. TC-K24 asserts "Split 1 of 1" on a
+solo trip with a quantity of 3 precisely so nobody wires the two together
+later.
+
+Four things went wrong in one afternoon and each is worth knowing:
+
+1. **A column your migration has not reached is `undefined`, not `null`.**
+   `listExpenses` selects `*`, so PostgREST simply omits it — and every guard
+   in this repo is a null check that `undefined` walks straight through. One
+   unapplied migration printed `₫NaN × undefined` on every row, flagged every
+   rate as stale, and pinned the broken control open, because the
+   reveal-on-hover rule keyed on `=== null` too. Normalised at the read
+   boundary now; any new nullable column read through `select("*")` needs the
+   same (REG-18).
+2. **No grid track may be `auto` if two grids have to line up.** `auto` sizes
+   to content, so the column header (empty cells) and the rows (two pickers)
+   computed different tracks and the labels sat 180px from their data — and
+   the controls track got whatever was left, which was too little, so both
+   pickers wrapped and every row was three lines tall. Fixed `rem` columns
+   only, and the header was removed entirely (REG-19).
+3. **An inline form with two text fields and no submit button ignores Enter.**
+   The HTML spec disables implicit submission outright once more than one
+   field blocks it. The unit-price-plus-quantity editor silently did nothing —
+   no error, no toast, fields left open — while every single-input editor on
+   the same row worked. Any multi-field inline editor needs a real
+   `type="submit"`, `sr-only` if it must not be seen.
+4. **Each fact belongs to exactly one control.** The row printed "From the
+   fund" in its prose *and* rendered a picker reading "The fund" beside it, so
+   two of its three lines were duplication. The picker is the payer; the prose
+   says only what no control already says.
+
+The visual direction changed with it. A row is a **ruled line inside one card
+per date**, not a card of its own — twelve bordered rows in a bordered column
+read as a stack of boxes rather than as a list. Colour was inverted: the
+unanswered paying side is the only fill in a row, because the previous scheme
+tinted every *settled* row and left the one needing a decision as the grey one
+hiding among them. And the ledger foots — a rule across the money column and a
+total under it, for whatever the filters are currently showing. That last one
+is the whole reason people keep the spreadsheet open beside the app.

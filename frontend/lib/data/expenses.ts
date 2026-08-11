@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { UNCATEGORISED, categoryKey } from "@/lib/budget/categories";
 import { inLedger } from "@/lib/budget/ledger";
 import { describeCause } from "@/lib/forms";
 import { FUND_ID, calculateSettlements, type Settlement } from "@/lib/settlement";
@@ -37,7 +38,25 @@ export async function listExpenses(
 
   if (error) console.error("[data:listExpenses]", describeCause(error));
 
-  return (data ?? []) as unknown as ExpenseWithShares[];
+  // `select("*")` returns whatever columns the database actually has, so on one
+  // that has not had 20260808090000 applied these three are *absent* —
+  // `undefined`, not `null`. Every check downstream is a null check, and
+  // `undefined` passes none of them: the rate caption printed "NaN × undefined"
+  // on every row, `rateMatchesTotal` compared NaN and marked every rate stale,
+  // and the reveal-on-hover rule keyed on `=== null` so the broken chip was
+  // pinned open. One missing migration, three visible failures. The caption is
+  // three editable cells now (LineCells) and would divide `undefined` by 100
+  // instead — a different NaN, the same missing guard.
+  //
+  // Normalising here rather than at each reader is the same call the budget
+  // page makes with `trip.budget_cents ?? null`: the shape a component is
+  // handed should not depend on which migrations have run.
+  return (data ?? []).map((row) => ({
+    ...row,
+    unit_cents: row.unit_cents ?? null,
+    quantity: row.quantity ?? 1,
+    note: row.note ?? null,
+  })) as unknown as ExpenseWithShares[];
 }
 
 export async function listFundContributions(
@@ -142,6 +161,16 @@ export type DaySpend = {
   count: number;
 };
 
+/** What one category came to, for the breakdown under the spend meter. */
+export type CategorySpend = {
+  /** The folded key, for comparing — never compare the label. */
+  key: string;
+  /** The casing somebody actually typed, for printing. */
+  label: string;
+  cents: number;
+  count: number;
+};
+
 export type TripBudget = {
   expenses: ExpenseWithShares[];
   contributions: FundContribution[];
@@ -157,8 +186,21 @@ export type TripBudget = {
    * leave nobody able to check it happened.
    */
   recorded: RecordedSettlement[];
-  /** Totals per date, newest first, for the day strip. */
+  /**
+   * Totals per date, earliest first.
+   *
+   * **Nothing on screen reads this any more**, and it is kept deliberately
+   * rather than deleted. The board computes its column totals from its own
+   * state, because a drag has to move both headings the instant a card lands
+   * and a server figure would sit wrong until the revalidation caught up. This
+   * stays because it is the server's answer to the same question — the one a
+   * CSV, a bill or a share view would want — and because deleting it would
+   * throw away the rule (priced rows only, drafts included) that the board's
+   * copy has to keep agreeing with.
+   */
   byDay: DaySpend[];
+  /** Totals per category, dearest first, for the breakdown. */
+  byCategory: CategorySpend[];
   /** What each person's paid and owed figures are made of, keyed by user id. */
   breakdown: Record<string, BalanceBreakdown>;
   fund: FundState;
@@ -177,6 +219,20 @@ export type TripBudget = {
   spentCents: number;
   /** Everything that has been handed over between people, across all transfers. */
   settledTotalCents: number;
+  /**
+   * What the rows nobody has priced yet are guessed to come to.
+   *
+   * Only drafts count: an estimate on a row that has a real amount has already
+   * done its job, and adding both would count the same intention twice.
+   *
+   * **This is not money and must never behave like it.** It touches none of the
+   * three places that decide whether an expense carries shares — `inLedger`,
+   * `sharesFor` and the `expense_shares_add_up` trigger — because a share with
+   * no other half pushes the balances off zero and `calculateSettlements`
+   * refuses the whole list. It exists so the screen can say what the plan comes
+   * to before anybody has paid for any of it.
+   */
+  plannedCents: number;
   /** The average each person is in for. An average, not anybody's share. */
   perHeadCents: number;
   /** Who that average is over — the roster minus anyone who said they're out. */
@@ -360,6 +416,45 @@ export async function getTripBudget(
       return a.date.localeCompare(b.date);
     });
 
+  // The same rows the strip counts, cut the other way. Keyed through
+  // categoryKey and never through the raw string: the column is free text, so
+  // "Food" and "food" are one section everywhere else on this page and two
+  // segments here would be the bug that categoryKey exists to prevent. The
+  // label kept is the first casing seen, matching categorySections.
+  const categoryTotals = new Map<
+    string,
+    { label: string; cents: number; count: number }
+  >();
+  for (const expense of expenses) {
+    if (expense.amount_cents === null) continue;
+    const key = categoryKey(expense.category);
+    const entry = categoryTotals.get(key) ?? {
+      label: expense.category?.trim() || UNCATEGORISED,
+      cents: 0,
+      count: 0,
+    };
+    entry.cents += expense.amount_cents;
+    entry.count += 1;
+    categoryTotals.set(key, entry);
+  }
+  const uncategorisedKey = categoryKey(UNCATEGORISED);
+  const byCategory: CategorySpend[] = [...categoryTotals.entries()]
+    .map(([key, entry]) => ({ key, ...entry }))
+    .sort((a, b) => {
+      // Unfiled last whatever it comes to. It is a to-do rather than a finding,
+      // and leading the breakdown with it would say nothing about the trip.
+      if (a.key === uncategorisedKey) return 1;
+      if (b.key === uncategorisedKey) return -1;
+      return b.cents - a.cents;
+    });
+
+  // Guesses on rows nobody has priced. Deliberately not folded into
+  // totalCents — see the note on TripBudget.plannedCents.
+  const plannedCents = expenses.reduce(
+    (total, e) => total + (e.amount_cents === null ? (e.estimated_cents ?? 0) : 0),
+    0,
+  );
+
   return {
     expenses,
     contributions,
@@ -367,6 +462,7 @@ export async function getTripBudget(
     settlements,
     recorded,
     byDay,
+    byCategory,
     breakdown,
     fund: {
       contributedCents: contributed,
@@ -379,6 +475,7 @@ export async function getTripBudget(
     totalCents,
     spentCents,
     settledTotalCents: settledTotal,
+    plannedCents,
     headcount,
     perHeadCents: headcount > 0 ? Math.round(totalCents / headcount) : 0,
     draftCount: expenses.filter((e) => !inLedger(e)).length,

@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import {
   CategoryBadge,
   StatusBadge,
@@ -24,7 +25,7 @@ import { cn } from "@/lib/utils";
  * `handle` is the drag grip, passed in rather than built here: whether a card
  * can be picked up — and how — is the rail's business (see draggable-ticket).
  */
-export function ActivityTicket({
+export const ActivityTicket = memo(function ActivityTicket({
   activity,
   tripId,
   canEdit,
@@ -93,4 +94,4 @@ export function ActivityTicket({
       </div>
     </article>
   );
-}
+});

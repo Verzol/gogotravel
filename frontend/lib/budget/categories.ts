@@ -108,17 +108,113 @@ const SWATCHES = [
   "bg-teal-100 text-teal-900 dark:bg-teal-950 dark:text-teal-200",
 ] as const;
 
+/**
+ * The same six hues at a weight that can carry a solid shape.
+ *
+ * The chips above are tints — a 100/950 background under readable text — and a
+ * bar segment drawn in one is invisible. Parallel to `SWATCHES` and indexed by
+ * the same hash on purpose: "Food" has to be the same hue on its chip and in
+ * the breakdown, or the two stop being about each other. One palette, two
+ * weights, never two palettes.
+ */
+const BAR_SWATCHES = [
+  "bg-amber-400 dark:bg-amber-500",
+  "bg-sky-400 dark:bg-sky-500",
+  "bg-emerald-400 dark:bg-emerald-500",
+  "bg-violet-400 dark:bg-violet-500",
+  "bg-rose-400 dark:bg-rose-500",
+  "bg-teal-400 dark:bg-teal-500",
+] as const;
+
+/**
+ * The same six hues again, this time as a whole surface.
+ *
+ * A band is a large area behind ordinary body text, so this weight is far
+ * lighter than either of the two above — a 50/950 wash plus a border. It is a
+ * *third weight of one palette*, indexed by the same hash, and it must stay
+ * that way: the moment a band's amber comes from somewhere other than the chip's
+ * amber, the two are free to drift and "Food" stops being one colour.
+ *
+ * The border colour is the load-bearing half. `CategoryBand` draws it as a
+ * `border-l-4` rule, which survives at a glance where a 70%-opacity wash does
+ * not — and reads on a dark background, where the wash is nearly invisible by
+ * design.
+ */
+const BAND_SWATCHES = [
+  "border-amber-300 bg-amber-50/70 dark:border-amber-800/80 dark:bg-amber-950/25",
+  "border-sky-300 bg-sky-50/70 dark:border-sky-800/80 dark:bg-sky-950/25",
+  "border-emerald-300 bg-emerald-50/70 dark:border-emerald-800/80 dark:bg-emerald-950/25",
+  "border-violet-300 bg-violet-50/70 dark:border-violet-800/80 dark:bg-violet-950/25",
+  "border-rose-300 bg-rose-50/70 dark:border-rose-800/80 dark:bg-rose-950/25",
+  "border-teal-300 bg-teal-50/70 dark:border-teal-800/80 dark:bg-teal-950/25",
+] as const;
+
 const NEUTRAL = "bg-muted text-muted-foreground";
+const NEUTRAL_BAR = "bg-muted-foreground/30";
+const NEUTRAL_BAND = "border-border bg-muted/40 dark:bg-muted/20";
 
-export function categorySwatch(section: string): string {
+/**
+ * The starter set gets its colour assigned, not hashed.
+ *
+ * Six slots and a hash means collisions, and two of the five names every trip
+ * starts with landed on the same one: "Food" and "Travel" were both rose. That
+ * was survivable while a swatch only tinted a chip beside its own label — you
+ * could still read which was which — and stopped being survivable the moment
+ * the breakdown drew them as two segments of one bar with a colour legend. A
+ * chart whose key repeats a colour is not a key.
+ *
+ * So the five fixed names take five of the six deliberately, and the hash only
+ * decides what a trip's own invented categories get. Two customs can still
+ * collide; five starters no longer can, which is the case every trip has.
+ *
+ * The mapping is also just better read aloud — food amber, travel sky, stay
+ * teal — but that is a bonus rather than the reason.
+ */
+const STARTER_SWATCH: Record<string, number> = {
+  food: 0, // amber
+  travel: 1, // sky
+  other: 2, // emerald
+  tickets: 3, // violet
+  stay: 5, // teal
+};
+
+/**
+ * Which of the six a name lands on.
+ *
+ * Custom names are hashed on the folded key, not the raw string, so "Drinks"
+ * and "drinks" are the same colour on the day they meet in one trip. Returns -1
+ * for the uncategorised pile, which is neutral rather than coloured — an
+ * unfiled row is an absence, and giving it a hue of its own would make it read
+ * as a category.
+ */
+function swatchIndex(section: string): number {
   const key = categoryKey(section);
-  if (key === categoryKey(UNCATEGORISED)) return NEUTRAL;
+  if (key === categoryKey(UNCATEGORISED)) return -1;
 
-  // Hashed on the folded key, not the raw string, so "Drinks" and "drinks" are
-  // the same colour on the day they meet in one trip.
+  const starter = STARTER_SWATCH[key];
+  if (starter !== undefined) return starter;
+
   let hash = 0;
   for (let i = 0; i < key.length; i += 1) {
     hash = (hash * 31 + key.charCodeAt(i)) | 0;
   }
-  return SWATCHES[Math.abs(hash) % SWATCHES.length];
+  return Math.abs(hash) % SWATCHES.length;
+}
+
+/** The chip's tint: a background to read text on. */
+export function categorySwatch(section: string): string {
+  const index = swatchIndex(section);
+  return index === -1 ? NEUTRAL : SWATCHES[index];
+}
+
+/** The same hue as a solid fill, for a bar segment or a legend dot. */
+export function categoryBar(section: string): string {
+  const index = swatchIndex(section);
+  return index === -1 ? NEUTRAL_BAR : BAR_SWATCHES[index];
+}
+
+/** The same hue as a whole band: border plus a wash pale enough to read on. */
+export function categoryBand(section: string): string {
+  const index = swatchIndex(section);
+  return index === -1 ? NEUTRAL_BAND : BAND_SWATCHES[index];
 }

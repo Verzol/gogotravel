@@ -275,6 +275,60 @@ export async function setTripDeposit(
   };
 }
 
+const closeBudgetSchema = z.object({
+  tripId: z.string().min(1),
+  /** "true" closes it, anything else reopens. One action, two directions. */
+  closed: z.string().trim(),
+});
+
+/**
+ * Say the money is finished, or say it is not after all (F6).
+ *
+ * The end of a trip's money is a real event and the screen had no way to state
+ * it: everyone transfers what the settlement list asked for, ticks it off, and
+ * the page goes on offering a quick-add line and an "Add to fund" box forever.
+ *
+ * **Closing is reversible and destroys nothing.** It writes one timestamp.
+ * Nothing is archived, no row is deleted, and reopening puts the trip back
+ * exactly where it was — which is why this is safe to offer as a single click
+ * with a confirm rather than as the kind of ceremony `deleteTrip` needs.
+ *
+ * Owner-only and a plain UPDATE, for the reasons written up on setTripBudget:
+ * same row, same column shape, same policy already covering it.
+ *
+ * The lock itself is not here. `requireOpenBudget` in lib/auth/guard.ts is what
+ * every money action calls, and the trigger in
+ * 20260807090000_trip_budget_closed.sql is what holds for a member writing
+ * straight to PostgREST. This action only moves the flag — and deliberately has
+ * no open-budget guard of its own, or reopening would be impossible.
+ */
+export async function setBudgetClosed(
+  _prev: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  const parsed = parseForm(closeBudgetSchema, formData);
+  if (!parsed.success) return parsed.state;
+
+  const auth = await requireTripRole(parsed.data.tripId, ["owner"]);
+  if (!auth.ok) return auth.state;
+
+  const closing = parsed.data.closed === "true";
+
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("trips")
+    .update({ budget_closed_at: closing ? new Date().toISOString() : null })
+    .eq("id", parsed.data.tripId);
+
+  if (error) return actionFailed("setBudgetClosed", error);
+
+  revalidatePath(`/trips/${parsed.data.tripId}/budget`);
+  return {
+    ok: true,
+    message: closing ? "Budget closed." : "Budget reopened.",
+  };
+}
+
 const deleteTripSchema = z.object({
   tripId: z.string().min(1),
   /** Typed confirmation — must match the trip name exactly (PRD F2 AC3). */

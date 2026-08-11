@@ -4,6 +4,7 @@ import { useActionState, useEffect, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
+import { DateField } from "@/components/shared/date-field";
 import { Field, FormError } from "@/components/shared/field";
 import { SelectInput } from "@/components/shared/select-input";
 import { SubmitButton } from "@/components/shared/submit-button";
@@ -91,12 +92,12 @@ export function TripForm({
           error={state.fieldErrors?.startDate}
           required
         >
-          <Input
+          <DateField
             id="startDate"
             name="startDate"
-            type="date"
+            label="start"
             value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
+            onChange={setStartDate}
             required
           />
         </Field>
@@ -110,13 +111,13 @@ export function TripForm({
           }
           required
         >
-          <Input
+          <DateField
             id="endDate"
             name="endDate"
-            type="date"
+            label="end"
             min={startDate || undefined}
             value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
+            onChange={setEndDate}
             required
           />
         </Field>
@@ -133,13 +134,8 @@ export function TripForm({
           id="currency"
           name="currency"
           defaultValue={defaults.currency ?? "USD"}
-        >
-          {CURRENCIES.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </SelectInput>
+          options={CURRENCIES.map((c) => ({ value: c, label: c }))}
+        />
       </Field>
 
       <Field name="description" label="Description">

@@ -102,15 +102,15 @@ export function PaymentDetailsField({
           name="bankCode"
           value={bank}
           disabled={pending}
-          onChange={(event) => setBank(event.target.value)}
-        >
-          <option value="">Not set</option>
-          {VIETNAM_BANKS.map((option) => (
-            <option key={option.bin} value={option.bin}>
-              {option.name}
-            </option>
-          ))}
-        </SelectInput>
+          onValueChange={setBank}
+          options={[
+            { value: "", label: "Not set" },
+            ...VIETNAM_BANKS.map((option) => ({
+              value: option.bin,
+              label: option.name,
+            })),
+          ]}
+        />
       </div>
 
       <div className="grid gap-1">

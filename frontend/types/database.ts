@@ -194,11 +194,14 @@ export type Database = {
           description: string
           estimated_cents: number | null
           id: string
+          note: string | null
           paid_from: string
           payer_id: string | null
+          quantity: number
           spent_on: string | null
           split_type: string
           trip_id: string
+          unit_cents: number | null
           updated_at: string
         }
         Insert: {
@@ -211,11 +214,14 @@ export type Database = {
           description: string
           estimated_cents?: number | null
           id?: string
+          note?: string | null
           paid_from?: string
           payer_id?: string | null
+          quantity?: number
           spent_on?: string | null
           split_type: string
           trip_id: string
+          unit_cents?: number | null
           updated_at?: string
         }
         Update: {
@@ -228,11 +234,14 @@ export type Database = {
           description?: string
           estimated_cents?: number | null
           id?: string
+          note?: string | null
           paid_from?: string
           payer_id?: string | null
+          quantity?: number
           spent_on?: string | null
           split_type?: string
           trip_id?: string
+          unit_cents?: number | null
           updated_at?: string
         }
         Relationships: [
@@ -532,6 +541,7 @@ export type Database = {
       trips: {
         Row: {
           budget_cents: number | null
+          budget_closed_at: string | null
           deposit_per_head_cents: number | null
           cover_url: string | null
           created_at: string
@@ -549,6 +559,7 @@ export type Database = {
         }
         Insert: {
           budget_cents?: number | null
+          budget_closed_at?: string | null
           deposit_per_head_cents?: number | null
           cover_url?: string | null
           created_at?: string
@@ -566,6 +577,7 @@ export type Database = {
         }
         Update: {
           budget_cents?: number | null
+          budget_closed_at?: string | null
           deposit_per_head_cents?: number | null
           cover_url?: string | null
           created_at?: string

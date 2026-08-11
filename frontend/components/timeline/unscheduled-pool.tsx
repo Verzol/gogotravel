@@ -57,7 +57,7 @@ export function UnscheduledPool({
       <div className="flex items-center justify-between gap-3">
         <h3
           id="unscheduled-pool"
-          className="flex items-center gap-1.5 font-mono text-[0.6875rem] uppercase tracking-[0.12em] text-muted-foreground"
+          className="flex items-center gap-1.5 text-[0.8125rem] font-semibold text-foreground"
         >
           <Lightbulb className="size-3.5" aria-hidden />
           Ideas without a day

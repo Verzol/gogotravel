@@ -121,7 +121,10 @@ test.describe("signed in as the owner", () => {
       );
 
       await expect(nav.getByRole("link", { name: /Members/ })).toHaveCount(0);
-      await expect(nav.getByText("Soon")).toHaveCount(2);
+      // One, not two: Budget shipped in Phase 2 and lost its badge. Map is the
+      // only view left that does not exist, so a second "Soon" appearing here
+      // means a built view has been marked unbuilt.
+      await expect(nav.getByText("Soon")).toHaveCount(1);
 
       // Landing on the trip root marks Overview, not everything: the tab keys
       // are prefixes of one another, so a naive startsWith lights them all.

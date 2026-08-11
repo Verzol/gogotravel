@@ -10,16 +10,26 @@ import { Button } from "@/components/ui/button";
 import { parseExpenseLine } from "@/lib/budget/quick-add";
 import { formatCents } from "@/lib/format";
 import { idleState } from "@/lib/forms";
-import { cn } from "@/lib/utils";
 
 /**
  * One box, one Enter, one expense (UC-22).
  *
  * The whole point of this control is that logging a cost costs nothing: type
- * "Dinner 450k", press Enter, keep going. Who paid, how it splits and which
- * category are all filled in afterwards on the row itself — nothing here asks
+ * "Dinner 450k", press Enter, keep going. Who paid, what one of them cost and
+ * how it splits are filled in afterwards on the row itself — nothing here asks
  * for them, because being asked five questions at the till is how a shared
  * budget stops being kept.
+ *
+ * There used to be one of these in every category section, so where you typed
+ * was the answer to which category. With the sections gone there is one box, at
+ * the top of the ledger, and the category comes from the picker beside it.
+ *
+ * **It grew into a full composer for part of 2026-08-10 — description, unit
+ * price, quantity, total, payer, note — and was cut straight back.** The
+ * arithmetic did need somewhere better than a hover-revealed pair of 28px
+ * boxes, but a create form is the wrong somewhere: six fields is six decisions
+ * taken at the till, and only one of them is knowable then. The numbers live on
+ * the row now, as three always-visible cells (`LineCells`).
  *
  * **The preview line is not decoration.** "1.500" means fifteen hundred in one
  * country and one and a half in another, and parseAmountToCents has to pick
@@ -36,26 +46,17 @@ import { cn } from "@/lib/utils";
 export function QuickAddExpense({
   tripId,
   currency,
-  /** Filed straight into this section when the box lives inside one. */
+  /** Filed straight into this category, chosen by the picker beside the box. */
   category,
   label = "Add an expense",
   placeholder = "Dinner 450k",
-  compact = false,
 }: {
   tripId: string;
   currency: string;
   category?: string | null;
-  /** Accessible name. One box per section, so it cannot be the same for all. */
+  /** Accessible name. */
   label?: string;
   placeholder?: string;
-  /**
-   * Sits on one row beside its category chip rather than under it.
-   *
-   * Used by the empty sections, which is most of them on a new trip. Same
-   * control and same label — only shorter, so five unused categories cost a
-   * strip rather than a screen.
-   */
-  compact?: boolean;
 }) {
   const [line, setLine] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -99,21 +100,21 @@ export function QuickAddExpense({
           onChange={(event) => setLine(event.target.value)}
           disabled={pending}
           placeholder={placeholder}
-          // Named after its section: there is one of these boxes per category,
-          // and five controls all called "Add an expense" is a strict-mode
-          // violation in the specs and an unusable list in a screen reader.
+          // Named rather than labelled: the visible thing beside this box is a
+          // category picker, not a field label, and "Add an expense" is what
+          // every quick-add fixture in suite K locates it by.
           aria-label={label}
           aria-invalid={error ? true : undefined}
-          className={compact ? "h-9" : "h-10"}
+          data-testid="quick-add"
+          className="h-10"
         />
         <Button
           type="submit"
           disabled={pending || line.trim() === ""}
-          className={cn("shrink-0", compact ? "h-9 px-3" : "h-10")}
+          className="h-10 shrink-0"
         >
           <CornerDownLeft className="size-4" aria-hidden />
-          {!compact && "Add"}
-          {compact && <span className="sr-only">Add</span>}
+          Add
         </Button>
       </div>
 

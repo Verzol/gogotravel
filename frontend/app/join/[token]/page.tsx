@@ -32,7 +32,7 @@ export default async function JoinPage({
         {invite.outcome === "ok" && (
           <>
             <div className="grid gap-1.5">
-              <p className="font-mono text-[0.6875rem] uppercase tracking-[0.14em] text-muted-foreground">
+              <p className="text-[0.8125rem] font-medium text-muted-foreground">
                 You&rsquo;re invited to
               </p>
               <h1 className="font-display text-2xl font-semibold tracking-tight">
