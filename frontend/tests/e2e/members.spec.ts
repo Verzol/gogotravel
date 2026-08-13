@@ -21,6 +21,7 @@ import {
   createTrip,
   deleteTrip,
   joinAs,
+  openMenu,
 } from "../support/fixtures";
 
 const MEMBER_ROW = '[data-testid="member-row"]';
@@ -309,8 +310,7 @@ test.describe("members", () => {
         ).toBeVisible();
 
         await page.goto(`/trips/${trip.id}/members`);
-        await page.getByRole("button", { name: /^Manage / }).click();
-        await page.getByRole("menuitem", { name: "Viewer" }).click();
+        await (await openMenu(page, /^Manage /, "Viewer")).click();
         await expect(
           page.locator(MEMBER_ROW).filter({ hasText: "Viewer" }),
         ).toHaveCount(1);
@@ -339,8 +339,7 @@ test.describe("members", () => {
       const guest = await joinAs(browser, page, trip.id, "editor");
       try {
         await page.goto(`/trips/${trip.id}/members`);
-        await page.getByRole("button", { name: /^Manage / }).click();
-        await page.getByRole("menuitem", { name: "Remove" }).click();
+        await (await openMenu(page, /^Manage /, "Remove")).click();
         await page.getByRole("button", { name: "Remove" }).last().click();
         await expect(page.locator(MEMBER_ROW)).toHaveCount(1);
 

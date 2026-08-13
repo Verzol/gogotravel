@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { ArrowRight, Check, ChevronDown, QrCode, Trash2 } from "lucide-react";
+import { Check, ChevronDown, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { deleteSettlement, recordSettlement } from "@/app/actions/settlements";
@@ -10,54 +10,51 @@ import { Button } from "@/components/ui/button";
 import { displayNameOf, initialsOf } from "@/lib/auth/display";
 import type { BalanceBreakdown } from "@/lib/data/expenses";
 import type { MemberBalance, RecordedSettlement } from "@/lib/data/types";
-import { FUND_ID, type Settlement } from "@/lib/settlement";
-import { formatCents, formatShortDate, pluralize } from "@/lib/format";
+import { FUND_ID } from "@/lib/settlement";
+import { formatCents, formatShortDate } from "@/lib/format";
 import { idleState } from "@/lib/forms";
 import { GENERIC_ERROR } from "@/lib/forms";
 import { cn } from "@/lib/utils";
 
 /**
- * Where everyone stands, the shortest way to fix it, and what has been fixed.
+ * One line per person: what they still owe, or what they are owed back.
  *
- * Three lists, because they answer three different questions. The balances say
- * who is up and who is down; the suggested transfers say what to actually do
- * about it, in the fewest moves (docs/03-Architecture.md §6.3); the recorded
- * ones say what has already happened.
+ * **This was three lists and is now one (2026-08-11).** There was a balance
+ * table, under it a list of suggested person-to-person transfers, and under
+ * that a list of transfers already made — three ways of saying the same thing,
+ * stacked, none of which answered the question anybody opens this panel with:
+ * *how much do I have to hand over, and to whom.* You had to read a table,
+ * find your own name in a second list, and check you were not in the third.
  *
- * **Paid and owed are both printed, not just the net.** Debt simplification
- * breaks the causal story — it will tell you to pay somebody you never borrowed
- * from, because it is optimising the number of transfers rather than preserving
- * who lent what. There is no algorithm that fixes that; the fix is to show the
- * two numbers a person can check against their own memory ("that is what I put
- * on my card", "that is my share of everything"), so the net becomes something
- * they derived rather than something they were told. Opening a row goes one
- * step further and names the expenses behind those two numbers, which is the
- * question that follows every disputed balance.
+ * **Everyone settles with the pot, and only with the pot.** That is a real
+ * change to what the screen proposes, not a re-skin of it: the old list came
+ * from `calculateSettlements`, which simplifies the debt graph into the fewest
+ * possible transfers and will therefore tell you to pay somebody you never
+ * borrowed from. Fewer transfers is the wrong thing to optimise for a group
+ * trip that already has a pot — it costs one clause of explanation per row
+ * ("why am I paying Binh? I never owed Binh") to save a bank transfer that
+ * takes ten seconds. Against the fund, every row reads the same way and nobody
+ * has to remember a pairing: **short, you top the pot up; out of pocket, the
+ * pot pays you back.**
  *
- * Which is why the transfers are labelled as *derived* rather than phrased as
- * debts. "You owe Bob" invites the argument; "the shortest way to square up"
- * describes what the list is.
+ * The arithmetic needs nothing new, which is the tell that it was the right
+ * shape all along. `FUND_ID` is already an ordinary id in the balance map (see
+ * lib/settlement.ts), balances already sum to zero across everybody including
+ * the fund, so "each person's net, settled against the fund" is a complete
+ * settlement by construction: pay in every negative, pay out every positive,
+ * and the fund lands on zero. `calculateSettlements` is untouched and still
+ * guards its invariants — it is simply not what this panel draws any more.
  *
- * **Marking one as paid is not a state on the suggestion.** It writes a
- * settlement row, which lands in the balance map as an ordinary pair of entries
- * and makes the suggestion disappear on the next read, because the balances it
- * came from have moved. Nothing here or in lib/settlement.ts knows what "paid
- * off" means — same trick the fund uses to make refunds fall out for free.
+ * **A recorded settlement is still a pair of entries, not a flag.** Marking a
+ * row as paid writes a `settlements` row between that person and the fund; the
+ * balance map absorbs it on the next read and the row goes quiet because its
+ * net has moved, not because anything remembered a button was pressed. That is
+ * why the undo lives in the row's own detail: the history folded into the
+ * person it is about instead of standing as a third list.
  */
-
-/** A suggested transfer, with the bits only the server could work out. */
-export type TransferView = Settlement & {
-  /**
-   * The payee's bank QR, already drawn, or null when they have not filled in
-   * an account or the trip is not in a currency VietQR speaks.
-   */
-  qr: { svg: string; bank: string; account: string; holder: string | null } | null;
-};
-
 export function BalancePanel({
   tripId,
   balances,
-  settlements,
   recorded,
   breakdown,
   currency,
@@ -67,7 +64,6 @@ export function BalancePanel({
 }: {
   tripId: string;
   balances: MemberBalance[];
-  settlements: TransferView[];
   recorded: RecordedSettlement[];
   breakdown: Record<string, BalanceBreakdown>;
   currency: string;
@@ -77,7 +73,7 @@ export function BalancePanel({
   /**
    * The book has been closed, so nothing here writes any more.
    *
-   * Folded into the two permission flags rather than checked separately: the
+   * Folded into the permission flag rather than checked separately: the
    * question a control asks itself is "may I be pressed", and a closed book is
    * one more reason the answer is no. Everything stays readable.
    */
@@ -85,168 +81,229 @@ export function BalancePanel({
 }) {
   const [open, setOpen] = useState<string | null>(null);
 
-  // The fund settles like anybody else, so it turns up in these lists by id and
-  // has to be nameable — otherwise the one transfer that matters most at the
-  // end of a trip reads as "Someone pays Someone". It is deliberately absent
-  // from the balances list: the fund's standing has its own panel, where "what
-  // is left in the pot" is the question being answered.
-  const nameById = new Map<string, string>([
-    [FUND_ID, "The fund"],
-    ...balances.map((b) => [b.userId, displayNameOf(b.user)] as [string, string]),
-  ]);
+  return (
+    <ul className="grid gap-1.5" data-testid="balance-list">
+      {balances.map((balance) => (
+        <PersonRow
+          key={balance.userId}
+          tripId={tripId}
+          balance={balance}
+          lines={breakdown[balance.userId]}
+          recorded={recorded.filter(
+            (transfer) =>
+              transfer.from_user_id === balance.userId ||
+              transfer.to_user_id === balance.userId,
+          )}
+          currency={currency}
+          isViewer={balance.userId === viewerId}
+          open={open === balance.userId}
+          onOpenChange={(next) => setOpen(next ? balance.userId : null)}
+          // Your own, or anybody's if you are the organizer — the fund cannot
+          // speak for itself, so somebody has to be able to say the pot paid
+          // out. Both ends of the transfer were there either way.
+          canRecord={!closed && (isOrganizer || balance.userId === viewerId)}
+        />
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * One person's standing, and the one thing they have to do about it.
+ *
+ * The sentence leads and the working sits under it, the same way the expense
+ * row puts its total on the first line and `price × qty` on the second. "paid
+ * ₫1,200,000 · owed ₫600,000" is what lets somebody check the number against
+ * their own memory rather than believe it, which is the whole reason debt
+ * simplification was rejected upstream of here.
+ */
+function PersonRow({
+  tripId,
+  balance,
+  lines,
+  recorded,
+  currency,
+  isViewer,
+  open,
+  onOpenChange,
+  canRecord,
+}: {
+  tripId: string;
+  balance: MemberBalance;
+  lines: BalanceBreakdown | undefined;
+  recorded: RecordedSettlement[];
+  currency: string;
+  isViewer: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  canRecord: boolean;
+}) {
+  const [pending, startTransition] = useTransition();
+
+  const name = displayNameOf(balance.user);
+  // Out of pocket: they fronted more than their share, so the pot owes them.
+  const owedBack = balance.net > 0;
+  const amount = Math.abs(balance.net);
+  const square = balance.net === 0;
+
+  const expandable =
+    (lines?.paid.length ?? 0) > 0 ||
+    (lines?.owed.length ?? 0) > 0 ||
+    recorded.length > 0;
+
+  function settle() {
+    if (pending) return;
+
+    const formData = new FormData();
+    formData.set("tripId", tripId);
+    // The fund is the counterparty in both directions, which is the whole
+    // model: short, you pay in; out of pocket, the pot pays you out.
+    formData.set("from", owedBack ? FUND_ID : balance.userId);
+    formData.set("to", owedBack ? balance.userId : FUND_ID);
+    // The exact outstanding figure, not a typed one. A partial payment is a
+    // different gesture and would need its own field; the common case is "I
+    // sent what the row said" and asking for it again is a way to get it wrong.
+    formData.set("amount", String(amount / 100));
+
+    startTransition(async () => {
+      const result = await recordSettlement(idleState, formData);
+      if (result.ok) {
+        if (result.message) toast.success(result.message);
+        return;
+      }
+      toast.error(result.error ?? GENERIC_ERROR);
+    });
+  }
 
   return (
-    <div className="grid gap-4">
-      <ul className="grid gap-1.5" data-testid="balance-list">
-        {balances.map((balance) => {
-          const name = displayNameOf(balance.user);
-          const isViewer = balance.userId === viewerId;
-          const lines = breakdown[balance.userId];
-          const expandable =
-            (lines?.paid.length ?? 0) > 0 || (lines?.owed.length ?? 0) > 0;
-          const isOpen = open === balance.userId;
+    <li
+      data-testid="balance-row"
+      data-settled={square ? "true" : undefined}
+      data-direction={square ? undefined : owedBack ? "owed" : "owes"}
+      className={cn(
+        "grid gap-1.5 rounded-lg border bg-card px-2.5 py-2",
+        isViewer ? "border-primary/40" : "border-border",
+      )}
+    >
+      <div className="flex items-start gap-2">
+        <Avatar className="size-7 shrink-0">
+          <AvatarFallback className="bg-secondary text-[0.625rem] font-medium text-secondary-foreground">
+            {initialsOf(name)}
+          </AvatarFallback>
+        </Avatar>
 
-          return (
-            <li
-              key={balance.userId}
-              data-testid="balance-row"
-              className={cn(
-                "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 rounded-lg border bg-card px-2.5 py-2",
-                isViewer ? "border-primary/40" : "border-border",
-              )}
-            >
-              <Avatar className="size-6 shrink-0 row-span-2">
-                <AvatarFallback className="bg-secondary text-[0.5625rem] font-medium text-secondary-foreground">
-                  {initialsOf(name)}
-                </AvatarFallback>
-              </Avatar>
-
-              <span className="min-w-0 truncate text-sm font-medium">
-                {isViewer ? "You" : name}
-              </span>
-
-              {/* A fill rather than coloured text alone. Red-on-white at 14px
-                  is a colour you have to look for; a tinted pill is one you
-                  land on — and this figure is the reason the panel exists. */}
-              <span
-                className={
-                  balance.net > 0
-                    ? "tabular rounded-md bg-status-confirmed/12 px-1.5 py-0.5 text-sm font-semibold text-status-confirmed"
-                    : balance.net < 0
-                      ? "tabular rounded-md bg-destructive/12 px-1.5 py-0.5 text-sm font-semibold text-destructive"
-                      : "tabular rounded-md bg-muted px-1.5 py-0.5 text-sm font-medium text-muted-foreground"
-                }
-              >
-                {/* Signed, and from the person's own point of view: "+12.00"
-                    is money coming back to you. An unsigned number here would
-                    need a legend to read. */}
-                {balance.net > 0 ? "+" : ""}
-                {formatCents(balance.net, currency)}
-              </span>
-
-              {/* The numbers the net is made of, so it can be checked by hand
-                  rather than believed. `settled` only appears once somebody has
-                  actually transferred something — on most trips it is zero and
-                  a permanent "settled 0.00" would be three words of noise. */}
-              {expandable ? (
-                <button
-                  type="button"
-                  onClick={() => setOpen(isOpen ? null : balance.userId)}
-                  aria-expanded={isOpen}
-                  data-testid="balance-detail-toggle"
-                  className="tabular col-span-2 flex cursor-pointer items-center gap-1 text-left text-xs text-muted-foreground hover:text-foreground"
-                >
-                  <span>
-                    paid {formatCents(balance.paid, currency)} · owed{" "}
-                    {formatCents(balance.owed, currency)}
-                    {balance.settled !== 0 && (
-                      <> · settled {formatCents(balance.settled, currency)}</>
-                    )}
-                  </span>
-                  <ChevronDown
-                    aria-hidden
-                    className={cn("size-3 transition-transform", isOpen && "rotate-180")}
-                  />
-                </button>
-              ) : (
-                <span className="tabular col-span-2 text-xs text-muted-foreground">
-                  paid {formatCents(balance.paid, currency)} · owed{" "}
-                  {formatCents(balance.owed, currency)}
-                </span>
-              )}
-
-              {isOpen && lines && (
-                <div
-                  data-testid="balance-detail"
-                  className="col-span-3 grid gap-2 border-t border-border pt-2"
-                >
-                  <BalanceLines
-                    heading="Paid for"
-                    lines={lines.paid}
-                    currency={currency}
-                  />
-                  <BalanceLines
-                    heading="Share of"
-                    lines={lines.owed}
-                    currency={currency}
-                  />
-                </div>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-
-      {settlements.length > 0 && (
-        <div className="grid gap-1.5">
-          <p className="text-xs text-muted-foreground">
-            The shortest way to square up —{" "}
-            {pluralize(settlements.length, "transfer")}.
+        <div className="grid min-w-0 flex-1 gap-0.5">
+          <p className="min-w-0 truncate text-sm font-medium">
+            {isViewer ? "You" : name}
           </p>
-          <ul className="grid gap-1.5" data-testid="settlement-list">
-            {settlements.map((settlement, index) => (
-              <TransferRow
-                key={`${settlement.from}-${settlement.to}-${index}`}
-                tripId={tripId}
-                transfer={settlement}
-                fromName={nameById.get(settlement.from)}
-                toName={nameById.get(settlement.to)}
-                currency={currency}
-                // Either end of a transfer may say it happened, because both of
-                // them were there. A transfer involving the fund is the
-                // organizer's, because the fund cannot speak for itself.
-                canRecord={
-                  !closed &&
-                  (isOrganizer ||
-                    settlement.from === viewerId ||
-                    settlement.to === viewerId)
-                }
+
+          {/* The instruction, in words. A signed number on its own needs a
+              legend to read; "needs to pay ₫600,000 into the pot" needs
+              nothing, and it is the sentence a spreadsheet cannot produce. */}
+          <p
+            data-testid="balance-instruction"
+            className={cn(
+              "text-[0.9375rem] font-semibold",
+              square
+                ? "text-muted-foreground"
+                : owedBack
+                  ? "text-status-confirmed"
+                  : "text-destructive",
+            )}
+          >
+            {square ? (
+              "All square"
+            ) : (
+              <>
+                {owedBack ? "Gets back " : "Needs to pay "}
+                <span className="tabular">{formatCents(amount, currency)}</span>
+              </>
+            )}
+          </p>
+
+          {/* The working. `settled` only appears once somebody has actually
+              transferred something — on most trips it is zero and a permanent
+              "settled 0.00" would be three words of noise. */}
+          <button
+            type="button"
+            onClick={() => onOpenChange(!open)}
+            aria-expanded={open}
+            disabled={!expandable}
+            data-testid="balance-detail-toggle"
+            aria-label={`What ${isViewer ? "you" : name} paid and owe`}
+            className="tabular flex cursor-pointer items-center gap-1 text-left text-xs text-muted-foreground hover:text-foreground disabled:cursor-default"
+          >
+            <span>
+              {!square &&
+                (owedBack
+                  ? `the pot pays ${isViewer ? "you" : "them"} · `
+                  : "into the pot · ")}
+              paid {formatCents(balance.paid, currency)} · owed{" "}
+              {formatCents(balance.owed, currency)}
+              {balance.settled !== 0 && (
+                <> · settled {formatCents(balance.settled, currency)}</>
+              )}
+            </span>
+            {expandable && (
+              <ChevronDown
+                aria-hidden
+                className={cn("size-3 transition-transform", open && "rotate-180")}
               />
-            ))}
-          </ul>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* **The bank QR was here and is parked (2026-08-13).** A "Pay by QR"
+          toggle sat beside this button, drawing a VietQR for whoever the pot
+          was paying out. It is off the screen rather than deleted: the encoder
+          (lib/budget/vietqr.ts), the renderer (lib/budget/qr.ts), the
+          `payment_details` table and `savePaymentDetails` are all still in the
+          tree and none of them lost a row. Bringing it back is rendering three
+          components again. See the two "Getting money back" rows in
+          docs/GoGoTravel-Scope.csv for what is on hold and why.
+
+          It went as a pair with the field that fed it, and that pairing is the
+          point: a QR toggle with no way left to store an account is a control
+          that can never light up. Half of this feature on screen is worse than
+          none of it. */}
+      {!square && canRecord && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={pending}
+            onClick={settle}
+            data-testid="mark-paid"
+            // The one write this panel wants pressed.
+            className="ml-auto h-7 border-status-confirmed/40 bg-status-confirmed/12 px-2 text-xs font-medium text-status-confirmed hover:bg-status-confirmed/20"
+          >
+            <Check className="size-3.5" aria-hidden />
+            Mark as paid
+          </Button>
         </div>
       )}
 
-      {recorded.length > 0 && (
-        <div className="grid gap-1.5">
-          <p className="text-xs text-muted-foreground">
-            Already paid — {pluralize(recorded.length, "transfer")}, and counted
-            in the balances above.
-          </p>
-          <ul className="grid gap-1.5" data-testid="recorded-list">
-            {recorded.map((transfer) => (
-              <RecordedRow
-                key={transfer.id}
-                tripId={tripId}
-                transfer={transfer}
-                currency={currency}
-                canRemove={!closed && (isOrganizer || transfer.created_by === viewerId)}
-              />
-            ))}
-          </ul>
+      {open && (
+        <div
+          data-testid="balance-detail"
+          className="grid gap-2 border-t border-border pt-2"
+        >
+          <BalanceLines heading="Paid for" lines={lines?.paid ?? []} currency={currency} />
+          <BalanceLines heading="Share of" lines={lines?.owed ?? []} currency={currency} />
+          {recorded.map((transfer) => (
+            <RecordedLine
+              key={transfer.id}
+              tripId={tripId}
+              transfer={transfer}
+              currency={currency}
+              canRemove={canRecord}
+            />
+          ))}
         </div>
       )}
-    </div>
+    </li>
   );
 }
 
@@ -263,9 +320,7 @@ function BalanceLines({
 
   return (
     <div className="grid gap-0.5">
-      <p className="text-xs font-medium text-muted-foreground">
-        {heading}
-      </p>
+      <p className="text-xs font-medium text-muted-foreground">{heading}</p>
       <ul className="grid gap-0.5">
         {lines.map((line, index) => (
           <li
@@ -286,118 +341,14 @@ function BalanceLines({
 }
 
 /**
- * One suggested transfer, with the two things that end it: a QR to scan and a
- * button to say it is done.
+ * A transfer this person has already made, inside their own row.
+ *
+ * It used to be a third list under the other two. Folding it into the person it
+ * is about is what makes the panel one list — and the undo has to come with it,
+ * because "mark as paid" is one click and a settlement that could not be taken
+ * back would make that click the riskiest control on the page.
  */
-function TransferRow({
-  tripId,
-  transfer,
-  fromName,
-  toName,
-  currency,
-  canRecord,
-}: {
-  tripId: string;
-  transfer: TransferView;
-  fromName: string | undefined;
-  toName: string | undefined;
-  currency: string;
-  canRecord: boolean;
-}) {
-  const [showQr, setShowQr] = useState(false);
-  const [pending, startTransition] = useTransition();
-
-  function markPaid() {
-    if (pending) return;
-
-    const formData = new FormData();
-    formData.set("tripId", tripId);
-    formData.set("from", transfer.from);
-    formData.set("to", transfer.to);
-    // The exact suggested amount, not a typed one. A partial payment is a
-    // different gesture and would need its own field; the common case is
-    // "I sent them what the list said" and asking for it again is a way to
-    // get it wrong.
-    formData.set("amount", String(transfer.amountCents / 100));
-
-    startTransition(async () => {
-      const result = await recordSettlement(idleState, formData);
-      if (result.ok) {
-        if (result.message) toast.success(result.message);
-        return;
-      }
-      toast.error(result.error ?? GENERIC_ERROR);
-    });
-  }
-
-  return (
-    <li
-      data-testid="settlement-row"
-      className="grid gap-1.5 rounded-lg border border-dashed border-border px-2.5 py-2 text-sm"
-    >
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Party name={fromName} id={transfer.from} />
-        <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden />
-        <Party name={toName} id={transfer.to} />
-        <span className="tabular ml-auto font-medium">
-          {formatCents(transfer.amountCents, currency)}
-        </span>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-1.5">
-        {transfer.qr && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => setShowQr((current) => !current)}
-            aria-expanded={showQr}
-            data-testid="transfer-qr-toggle"
-            className="h-7 px-2 text-xs text-muted-foreground"
-          >
-            <QrCode className="size-3.5" aria-hidden />
-            {showQr ? "Hide QR" : "Pay by QR"}
-          </Button>
-        )}
-        {canRecord && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={pending}
-            onClick={markPaid}
-            data-testid="mark-paid"
-            className="ml-auto h-7 px-2 text-xs"
-          >
-            <Check className="size-3.5" aria-hidden />
-            Mark as paid
-          </Button>
-        )}
-      </div>
-
-      {showQr && transfer.qr && (
-        <div
-          data-testid="transfer-qr"
-          className="grid justify-items-center gap-1 rounded-lg bg-muted/40 p-3"
-        >
-          {/* The encoder's own SVG, with its black swapped for currentColor in
-              lib/budget/qr.ts so it reads in both themes. */}
-          <div
-            className="size-40 text-foreground [&>svg]:size-full"
-            dangerouslySetInnerHTML={{ __html: transfer.qr.svg }}
-          />
-          <p className="tabular text-center text-[0.6875rem] text-muted-foreground">
-            {transfer.qr.bank} · {transfer.qr.account}
-            {transfer.qr.holder ? ` · ${transfer.qr.holder}` : ""}
-          </p>
-        </div>
-      )}
-    </li>
-  );
-}
-
-/** One transfer somebody has already made. */
-function RecordedRow({
+function RecordedLine({
   tripId,
   transfer,
   currency,
@@ -427,27 +378,19 @@ function RecordedRow({
     });
   }
 
-  const from =
-    transfer.from_party === "fund" ? "The fund" : displayNameOf(transfer.fromUser);
-  const to = transfer.to_party === "fund" ? "The fund" : displayNameOf(transfer.toUser);
-
   return (
-    <li
+    <div
       data-testid="recorded-row"
-      className="flex flex-wrap items-center gap-1.5 rounded-lg bg-muted/40 px-2.5 py-1.5 text-sm"
+      className="flex items-center gap-1.5 rounded-md bg-muted/40 px-2 py-1 text-xs"
     >
-      <Check className="size-3.5 shrink-0 text-status-confirmed" aria-hidden />
-      <span className="min-w-0 truncate">
-        {from} <span className="text-muted-foreground">paid</span> {to}
+      <Check className="size-3 shrink-0 text-status-confirmed" aria-hidden />
+      <span className="min-w-0 truncate text-muted-foreground">
+        {transfer.from_party === "fund" ? "From the pot" : "Paid the pot"}
+        {transfer.settled_on ? ` · ${formatShortDate(transfer.settled_on)}` : ""}
       </span>
-      <span className="tabular ml-auto font-medium">
+      <span className="tabular ml-auto shrink-0 font-medium">
         {formatCents(transfer.amount_cents, currency)}
       </span>
-      {transfer.settled_on && (
-        <span className="text-[0.6875rem] text-muted-foreground">
-          {formatShortDate(transfer.settled_on)}
-        </span>
-      )}
       {canRemove && (
         <Button
           type="button"
@@ -455,31 +398,12 @@ function RecordedRow({
           size="icon-sm"
           disabled={pending}
           onClick={remove}
-          aria-label="Remove this transfer"
-          className="text-muted-foreground"
+          aria-label="Undo this transfer"
+          className="size-6 text-muted-foreground"
         >
-          <Trash2 className="size-3.5" aria-hidden />
+          <Undo2 className="size-3" aria-hidden />
         </Button>
       )}
-    </li>
+    </div>
   );
-}
-
-/**
- * One end of a transfer.
- *
- * The fund is styled apart from the people on purpose. It sits in the balance
- * map under an id exactly like a member's, so without this it reads as a person
- * nobody recognises — and "why do I owe The fund 40.00?" is the same confusion
- * as being told to pay a stranger, arriving by the same route.
- */
-function Party({ name, id }: { name: string | undefined; id: string }) {
-  if (id === FUND_ID) {
-    return (
-      <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
-        {name ?? "The fund"}
-      </span>
-    );
-  }
-  return <span className="font-medium">{name ?? "Someone"}</span>;
 }

@@ -1,22 +1,19 @@
-import { Suspense } from "react";
 import type { Metadata } from "next";
 import { ArrowLeftRight } from "lucide-react";
 
+import { BalancePanel } from "@/components/budget/balance-panel";
 import { BudgetExport } from "@/components/budget/budget-export";
 import { MoneyBar } from "@/components/budget/money-bar";
 import { CloseBookButton, ClosedBanner } from "@/components/budget/close-book";
 import { ExpenseBoard } from "@/components/budget/expense-board";
 import { PANEL, PanelHead } from "@/components/budget/panel-head";
 import { PotPanel } from "@/components/budget/pot-panel";
-import { SettlingUp, SettlingUpSkeleton } from "@/components/budget/settling-up";
 import { SpendMeter } from "@/components/budget/spend-meter";
 import { canManageTrip } from "@/lib/auth/roles";
 import { requireUser } from "@/lib/auth/session";
 import { settlementSummary } from "@/lib/budget/export";
 import { getTripBudget } from "@/lib/data/expenses";
 import { getTripContext, listTripActivities } from "@/lib/data/trips";
-import { displayNameOf } from "@/lib/auth/display";
-import { FUND_ID } from "@/lib/settlement";
 import { daysUntil, todayISO, tripPhase } from "@/lib/trips/schedule";
 
 export const metadata: Metadata = { title: "Budget" };
@@ -132,15 +129,9 @@ export default async function BudgetPage({
     tripPhase(trip, todayISO()) === "past" &&
     budget.settlements.length === 0;
 
-  const nameById = new Map<string, string>([
-    [FUND_ID, "The fund"],
-    ...budget.balances.map((b) => [b.userId, displayNameOf(b.user)] as [string, string]),
-  ]);
-
   const summary = settlementSummary({
     tripName: trip.name,
-    settlements: budget.settlements,
-    nameById,
+    balances: budget.balances,
     currency,
   });
 
@@ -193,7 +184,12 @@ export default async function BudgetPage({
             often the question gets asked) for the first slot only, and for a
             reason that beats it: the total is not a question anybody asks, it
             is the number the tab is named after and wants in view the whole
-            time. The other two keep their order behind it.
+            time. Behind it, **the pot then settling up** — the 2026-08-06 order
+            had those two the other way round on "how often is this asked", which
+            was measured at the end of a trip. For the rest of a trip the live
+            question is the kitty: who has chipped in, who has not, and does the
+            organizer need to chase anyone. It is also the only panel with a
+            checklist somebody works through.
 
             **Sticky belongs on the column, never on one panel inside it.** It
             was on `SpendMeter` alone for half an hour and read as broken: the
@@ -223,52 +219,23 @@ export default async function BudgetPage({
             canEdit={isOrganizer}
           />
 
-          {anyMoney && (
-            <section className={PANEL}>
-              <PanelHead
-                icon={ArrowLeftRight}
-                action={<BudgetExport tripId={tripId} summary={summary} />}
-              >
-                Settling up
-              </PanelHead>
-              {/* **The one thing on this page that streams.** Everything else
-                  is rendered from `getTripBudget`, which has already resolved;
-                  this needs `listPaymentDetails`, which cannot start until the
-                  settlement list exists. Awaiting it up in the page body held
-                  the entire screen — board, meter and pot included — on a query
-                  three lines of the rail need. Behind a boundary it costs
-                  nothing on the critical path. See settling-up.tsx.
+          {/* **The pot sits second, above settling up (2026-08-13).** The
+              2026-08-06 order was settling up, the pot, the budget — how often
+              each question gets asked — and it was right about settling up
+              being the most asked *at the end of a trip*. The pot is the
+              question asked for all the rest of it: who has chipped in, who
+              has not, and does the organizer need to chase anybody. It is also
+              the only panel with a checklist somebody ticks through, where
+              settling up is read once the spending is done. Reading order now
+              follows the trip's own order — what it cost, what is in the
+              kitty, and only then how to square up.
 
-                  The heading and the export button above stay outside it: they
-                  need none of this, and a heading arriving late reads as a
-                  panel materialising out of nowhere. */}
-              <Suspense
-                fallback={<SettlingUpSkeleton rows={budget.balances.length} />}
-              >
-                <SettlingUp
-                  tripId={tripId}
-                  tripName={trip.name}
-                  balances={budget.balances}
-                  settlements={budget.settlements}
-                  recorded={budget.recorded}
-                  breakdown={budget.breakdown}
-                  currency={currency}
-                  viewerId={user.id}
-                  isOrganizer={isOrganizer}
-                  closed={closed}
-                />
-              </Suspense>
-              {/* The last step of the journey, at the end of the panel that
-                  completes it. Where people are already looking when they have
-                  finished squaring up. */}
-              {canClose && <CloseBookButton tripId={tripId} />}
-            </section>
-          )}
-
-          {/* Always rendered, even on a trip with an empty pot: the top-up box
-              inside it is the only way a fund ever starts, and the deposit field
-              beside it is the only way a target gets set. Gating it on "the fund
-              has been used" would hide the door behind the room. */}
+              Rendered unconditionally, even on a trip with an empty pot: the
+              top-up box inside it is the only way a fund ever starts, and the
+              deposit field beside it is the only way a target gets set. Gating
+              it on "the fund has been used" would hide the door behind the
+              room — which also means it is now the panel that is always there,
+              in the slot above one that comes and goes with `anyMoney`. */}
           <PotPanel
             tripId={tripId}
             fund={budget.fund}
@@ -281,6 +248,44 @@ export default async function BudgetPage({
             daysLeft={fundDaysLeft}
             closed={closed}
           />
+
+          {anyMoney && (
+            <section className={PANEL}>
+              <PanelHead
+                icon={ArrowLeftRight}
+                action={<BudgetExport tripId={tripId} summary={summary} />}
+              >
+                Settling up
+              </PanelHead>
+              {/* **Nothing streams here any more, and the boundary went with
+                  the reason for it (2026-08-13).** `SettlingUp` was an async
+                  wrapper that existed for exactly one query — `listPaymentDetails`,
+                  which could not start until the settlement list existed and so
+                  was the last round trip on the page. With the bank QR and the
+                  payment-details field parked, that query has no caller, the
+                  wrapper awaited nothing, and a Suspense boundary around
+                  synchronous JSX is ceremony that costs a skeleton to keep
+                  measured. `BalancePanel` renders straight from `getTripBudget`,
+                  which has already resolved by the time this line is reached.
+
+                  Reinstating the QR means putting the boundary back with it —
+                  it was never about the balances. */}
+              <BalancePanel
+                tripId={tripId}
+                balances={budget.balances}
+                recorded={budget.recorded}
+                breakdown={budget.breakdown}
+                currency={currency}
+                viewerId={user.id}
+                isOrganizer={isOrganizer}
+                closed={closed}
+              />
+              {/* The last step of the journey, at the end of the panel that
+                  completes it. Where people are already looking when they have
+                  finished squaring up. */}
+              {canClose && <CloseBookButton tripId={tripId} />}
+            </section>
+          )}
         </aside>
       </div>
     </div>

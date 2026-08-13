@@ -18,6 +18,7 @@ import {
 } from "@playwright/test";
 
 import { STORAGE_STATE } from "../../playwright.config";
+import { parseExpenseLine } from "../../lib/budget/quick-add";
 
 export type Trip = { id: string; name: string };
 
@@ -169,6 +170,42 @@ export async function openDialog(
   await openDialogIn(page, page, trigger, firstField);
 }
 
+/**
+ * `openDialog`'s twin, for a dropdown.
+ *
+ * Same hazard, and the one `openDialog` was written for: a click on a
+ * not-yet-hydrated client component is perfectly actionable, lands, and does
+ * nothing. Four specs open a menu straight after a `goto` — TC-A12, TC-D11,
+ * TC-D12 and REG-03/07 — and two of them were observed failing on 2026-08-10 in
+ * full runs while passing alone, each reporting the same thing: the trigger
+ * clicked, and `getByRole("menuitem")` never resolved.
+ *
+ * **The retry cannot be a plain second click, which is where this differs from
+ * `openDialog`.** A dialog trigger is not a toggle, so clicking it twice is
+ * harmless. A menu trigger is: if the first click *did* open the menu and the
+ * item was merely slow, a second click closes it and the wait then fails for a
+ * new reason. So the menu is checked before re-clicking.
+ */
+export async function openMenu(
+  page: Page,
+  trigger: string | RegExp,
+  item: string | RegExp,
+) {
+  const entry = page.getByRole("menuitem", { name: item });
+  await page.getByRole("button", { name: trigger }).click();
+
+  try {
+    await expect(entry).toBeVisible({ timeout: 5_000 });
+  } catch {
+    if (!(await page.getByRole("menu").isVisible())) {
+      await page.getByRole("button", { name: trigger }).click();
+    }
+    await expect(entry).toBeVisible({ timeout: 15_000 });
+  }
+
+  return entry;
+}
+
 /** The same, when the trigger lives inside one day rail rather than the page. */
 export async function openDialogIn(
   scope: Pick<Page, "getByRole">,
@@ -257,7 +294,17 @@ export async function quickAdd(
   await expect(box).toBeVisible();
   await box.fill(line);
   await box.press("Enter");
-  await expect(box).toHaveValue("");
+
+  // **Wait for the row, not for the box (2026-08-12).** The box used to empty
+  // when the action came back, so `toHaveValue("")` was a proof that the write
+  // had landed; it now empties on the keypress, so that assertion passes
+  // instantly and a spec can run its next step against a board that has not
+  // been revalidated yet. Watching for the card the line becomes is the same
+  // guarantee, and it survives whatever the box does next. Parsed with the
+  // app's own parser so the fixture and the action cannot disagree about where
+  // the amount ends and the description starts.
+  const { description } = parseExpenseLine(line);
+  await expect(expenseCard(page, description)).toHaveCount(1);
 }
 
 /** The card for one expense, wherever it currently sits. */
@@ -268,6 +315,27 @@ export function expenseCard(page: Page, description: string) {
 /** The category picker on one expense's row. */
 export function categoryOf(page: Page, description: string) {
   return expenseCard(page, description).getByTestId("expense-category");
+}
+
+/**
+ * Open one row's detail, so the controls inside it can be driven.
+ *
+ * A row is the line and its three numbers; everything that qualifies it — the
+ * paying side once answered, the category picker, the split, the note, the
+ * estimate, the pencil and the bin — is behind the chevron since 2026-08-11.
+ * The detail stays *mounted* while it is shut, so `toContainText` assertions
+ * need none of this; only a `click`, a `fill` or a `chooseOption` does.
+ *
+ * Idempotent, and it has to be: the toggle is a toggle, so calling it on an
+ * already-open row would shut it again and the next step would fail on an
+ * element that is present, correct and hidden — the same trap `openMenu`
+ * exists for on a dropdown trigger.
+ */
+export async function openRow(page: Page, description: string): Promise<void> {
+  const detail = expenseCard(page, description).getByTestId("expense-detail");
+  if (await detail.isVisible()) return;
+  await expenseCard(page, description).getByTestId("expense-toggle").click();
+  await expect(detail).toBeVisible();
 }
 
 /**
@@ -296,13 +364,20 @@ export async function setRate(
   await count.press("Enter");
 }
 
-/** Type straight into a row's total cell — the spreadsheet gesture. */
+/**
+ * Price a row from its line — the spreadsheet gesture.
+ *
+ * It typed into the total until 2026-08-11, when the total became read-only and
+ * the price became the single money input. On a row of quantity 1 the two are
+ * the same number, so this still means "make this row cost `amount`", and every
+ * spec that called it keeps its original intent.
+ */
 export async function setAmount(
   page: Page,
   description: string,
   amount: string,
 ): Promise<void> {
-  const cell = expenseCard(page, description).getByTestId("expense-amount");
+  const cell = expenseCard(page, description).getByTestId("rate-unit");
   await cell.fill(amount);
   await cell.press("Enter");
 }

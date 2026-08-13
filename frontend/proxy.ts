@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 
+import { claimsUnusable } from "@/lib/auth/claims";
+
 /**
  * Session refresh + route protection.
  *
@@ -55,7 +57,12 @@ export async function proxy(request: NextRequest) {
   // used to pay on literally every navigation, image request and RSC fetch the
   // matcher below covers. See lib/auth/session.ts for the security trade.
   const { data } = await supabase.auth.getClaims();
-  const user = data?.claims ?? null;
+  // A future-dated token verifies here and is refused by PostgREST, so it is
+  // not a session — and this branch is the one that *must* agree with
+  // lib/auth/session.ts. Left out, the proxy would read it as signed in and
+  // bounce /login to /dashboard, where `requireUser` sends it straight back:
+  // two redirects pointing at each other. See lib/auth/claims.ts.
+  const user = data?.claims && !claimsUnusable(data.claims) ? data.claims : null;
 
   const { pathname, search } = request.nextUrl;
 

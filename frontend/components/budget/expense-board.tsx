@@ -41,22 +41,6 @@ import { GENERIC_ERROR, idleState } from "@/lib/forms";
 import { cn } from "@/lib/utils";
 
 /**
- * What the list is showing.
- *
- * "Needs info" is the one that earns its place. Quick-add deliberately leaves
- * the paying side unassigned, so every line typed at a till is a draft until
- * somebody comes back to it — and the nudge on the meter could only ever say
- * *how many* were outstanding, never where. Finding three of them meant reading
- * every section. This is the jump.
- */
-const FILTERS = [
-  { key: "all", label: "All" },
-  { key: "drafts", label: "Needs info" },
-  { key: "mine", label: "Mine" },
-] as const;
-
-type FilterKey = (typeof FILTERS)[number]["key"];
-
 /** Sentinel for the "invent a category" option in the quick-add picker. */
 const NEW_CATEGORY = "__new__";
 
@@ -144,7 +128,7 @@ export function ExpenseBoard({
   const [expenses, setExpenses] = useState(serverExpenses);
   const [inventing, setInventing] = useState(false);
   const [invented, setInvented] = useState<string[]>([]);
-  const [filter, setFilter] = useState<FilterKey>("all");
+  const [wantDrafts, setWantDrafts] = useState(false);
   const [newCategory, setNewCategory] = useState<string | null>(null);
   const [inFlight, setInFlight] = useState(0);
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -211,30 +195,66 @@ export function ExpenseBoard({
   }, [expenses, invented]);
 
   /**
-   * The cards the filters let through.
+   * The bands, which is `sections` minus an *empty* unfiled pile.
    *
-   * There is no category filter any more, and there should not be: every
-   * category is a section and all of them are on screen at once, so filtering to
-   * one would hide the comparison the board exists to make. That is the same
-   * argument that retired the day strip, applied to the axis that replaced it.
+   * The rule above — a section exists before anything is in it — is about
+   * having somewhere to drop the first cost of a kind. The unfiled pile is not
+   * a kind, it is the absence of one, and nobody ever needs to drop something
+   * into it: a row leaves that pile and never arrives there by hand. So an
+   * empty one has no job, and since 2026-08-11 it sits *first* rather than
+   * last, where an always-on empty band would push Food down the page on every
+   * trip that had bothered to file anything.
+   *
+   * `sections` is unchanged and still carries it, because the pickers need
+   * "Uncategorised" as a choice — un-filing a row is a real thing to want, and
+   * a select whose options depend on what is currently on screen is a select
+   * that loses an option the moment you use it.
    */
-  const visible = useMemo(() => {
-    if (filter === "drafts") return expenses.filter((expense) => !inLedger(expense));
-    if (filter === "mine") {
-      return expenses.filter(
-        (expense) =>
-          expense.payer_id === viewerId ||
-          expense.shares.some((share) => share.user_id === viewerId),
-      );
-    }
-    return expenses;
-  }, [expenses, filter, viewerId]);
-
-  const filtered = filter !== "all";
+  const bands = useMemo(
+    () =>
+      sections.filter(
+        (name) =>
+          categoryKey(name) !== categoryKey(UNCATEGORISED) ||
+          expenses.some(
+            (e) => categoryKey(e.category) === categoryKey(UNCATEGORISED),
+          ),
+      ),
+    [sections, expenses],
+  );
 
   const draftCount = useMemo(
     () => expenses.filter((expense) => !inLedger(expense)).length,
     [expenses],
+  );
+
+  /**
+   * **One filter, and it is off unless there is something to find (2026-08-13).**
+   *
+   * There were three pills — All, Needs info, Mine — and two of them were paying
+   * rent on a row that is on screen for the whole life of a trip. "All" existed
+   * only to undo the other two; "Mine" answered a question the board is not
+   * really for, since every card already names who paid and who is sharing once
+   * it is opened. What is left is the one jump nothing else offers.
+   *
+   * "Needs info" earns its place because quick-add can leave a line with no
+   * amount, and those drafts scatter across every band. The nudge on the meter
+   * can only ever say *how many* are outstanding, never where; this is how you
+   * get to them.
+   *
+   * There is no category filter and there should not be: every category is a
+   * band and all of them are on screen at once, so filtering to one would hide
+   * the comparison the board exists to make. Same argument that retired the day
+   * strip, applied to the axis that replaced it.
+   */
+  // Derived rather than stored, and that is what stops the board stranding
+  // itself: pricing the last draft takes `draftCount` to zero and the chip
+  // unmounts, so a stored `true` would leave the list filtered to nothing with
+  // the control that turns it off no longer on screen.
+  const onlyDrafts = wantDrafts && draftCount > 0;
+
+  const visible = useMemo(
+    () => (onlyDrafts ? expenses.filter((expense) => !inLedger(expense)) : expenses),
+    [expenses, onlyDrafts],
   );
 
   /**
@@ -396,9 +416,15 @@ export function ExpenseBoard({
           The dialog sits at the end of this band rather than above it under a
           heading of its own. There used to be a "Where the money went" label
           and a filled button on a line by themselves — a whole band of chrome
-          naming something the tab already names. */}
-      <div className={cn("flex flex-wrap items-start gap-2", closed && "hidden")}>
-        <div className="min-w-48 flex-1">
+          naming something the tab already names.
+
+          **The row is ordered as the journey runs (2026-08-12):** the line, then
+          the category it is filed under, then — pushed to the far edge — the
+          long way round. The submit control used to sit *between* the box and
+          the picker, which put "keep it" before "file it"; it is inside the
+          field now, where the Enter it stands in for is. */}
+      <div className={cn("flex flex-wrap items-center gap-2", closed && "hidden")}>
+        <div className="min-w-56 flex-1">
           <QuickAddExpense tripId={tripId} currency={currency} category={newCategory} />
         </div>
 
@@ -424,7 +450,10 @@ export function ExpenseBoard({
           />
         )}
 
-        {/* The long way round, for uneven splits and back-dating. */}
+        {/* The long way round, for uneven splits and back-dating. Last, and
+            still a ghost button: it is the escape hatch from the box, not a
+            rival to it. No `ml-auto` — the box is `flex-1` and has already
+            eaten the free space, so pushing this right would push nothing. */}
         <ExpenseDialog
           tripId={tripId}
           members={members}
@@ -438,43 +467,29 @@ export function ExpenseBoard({
         <EmptyLedger closed={closed} />
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-2">
-            <div role="group" aria-label="Filter expenses" className="flex flex-wrap gap-1">
-              {FILTERS.map(({ key, label }) => (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={filter === key}
-                  onClick={() => setFilter(key)}
-                  data-testid={`filter-${key}`}
-                  className={cn(
-                    "cursor-pointer rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
-                    filter === key
-                      ? "bg-secondary text-secondary-foreground"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {label}
-                  {key === "drafts" && draftCount > 0 && (
-                    <span className="tabular ml-1 text-[0.6875rem]">{draftCount}</span>
-                  )}
-                </button>
-              ))}
-            </div>
-
-            {filtered && (
-              <Button
+          {/* The whole row is gone on a board where nothing is missing an
+              amount, which is the state a well-kept trip is in most of the
+              time. A permanent control that is usually a no-op is chrome; one
+              that appears exactly when it has something to do is a prompt. */}
+          {draftCount > 0 && (
+            <div className="flex flex-wrap items-center gap-1">
+              <button
                 type="button"
-                variant="ghost"
-                size="sm"
-                data-testid="clear-filters"
-                className="ml-auto text-xs text-muted-foreground"
-                onClick={() => setFilter("all")}
+                aria-pressed={onlyDrafts}
+                onClick={() => setWantDrafts((current) => !current)}
+                data-testid="filter-drafts"
+                className={cn(
+                  "cursor-pointer rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
+                  onlyDrafts
+                    ? "bg-secondary text-secondary-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
               >
-                Show everything
-              </Button>
-            )}
-          </div>
+                Needs info
+                <span className="tabular ml-1 text-[0.6875rem]">{draftCount}</span>
+              </button>
+            </div>
+          )}
 
           <DndContext
             // Without an explicit id, dnd-kit numbers its aria-describedby
@@ -495,7 +510,7 @@ export function ExpenseBoard({
             {/* Full-width bands stacked down the page — see the note on the
                 component. One container class, one DOM at every width. */}
             <div className="grid gap-3">
-              {sections.map((name) => (
+              {bands.map((name) => (
                 <CategoryBand
                   key={categoryKey(name)}
                   name={name}

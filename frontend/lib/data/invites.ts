@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
-import { describeCause } from "@/lib/forms";
+import { logCause } from "@/lib/forms";
 import type { InviteWithState } from "@/lib/data/types";
 import type { Tables } from "@/types/database";
 
@@ -16,7 +16,7 @@ export async function listInvites(tripId: string): Promise<InviteWithState[]> {
     .eq("trip_id", tripId)
     .order("created_at", { ascending: false });
 
-  if (error) console.error("[data:listInvites]", describeCause(error));
+  if (error) logCause("listInvites", error);
 
   return (data ?? []).map(withState);
 }
@@ -59,7 +59,7 @@ export async function getInviteLanding(token: string): Promise<InviteLanding> {
     .maybeSingle();
 
   if (error) {
-    console.error("[data:getInviteLanding]", describeCause(error));
+    logCause("getInviteLanding", error);
     return { outcome: "unknown" };
   }
 

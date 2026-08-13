@@ -82,6 +82,7 @@ FIXTURE_NAMES = {
     "Paid up", "Everyone except", "Category bands", "Deposits", "Estimate",
     "Export", "Category breakdown", "Plan per head", "Closing time",
     "Line items", "Line items priced", "Row notes", "Amount cell",
+    "Split the pot",
     # Retired the same day it was added, when the composer was cut back.
     "Composer",
     # Retired names, kept so a run that leaked one before the board changed

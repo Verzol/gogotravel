@@ -43,7 +43,17 @@ import { cn } from "@/lib/utils";
  * **The card answers "on what" as well as "how much".** The breakdown at the
  * bottom is part of this card rather than a fourth one in the rail on purpose:
  * they are one question, and a rival card is exactly the mistake the 2026-08-06
- * redesign was undoing.
+ * redesign was undoing. It is the card's *body* rather than its footnote — a
+ * hairline separates the two halves and the share carries the ink; see
+ * category-split.tsx.
+ *
+ * **Every line here either is a number or names one.** The card carried about
+ * forty words of prose once, over half of it on a draft nudge that restated a
+ * count the board already prints as a button and explained a rule the two
+ * labelled numbers at the top already demonstrate. What is left qualifies a
+ * figure so it cannot be misread — "committed", "of ₫6,000,000", and the
+ * per-head line naming which total it divided — and none of it explains the
+ * product to the reader.
  */
 export function SpendMeter({
   tripId,
@@ -99,11 +109,19 @@ export function SpendMeter({
    *
    * It is the answer to the question the group asks before leaving, which
    * nothing on this page answered: how much should everyone bring.
+   *
+   * **Not drawn on a trip of one (2026-08-13).** Dividing by one returns the
+   * number directly above it, so a solo trip printed the same figure a third
+   * time — "≈ ₫7,000,000 each · over 1 person" under a total of ₫7,000,000 —
+   * and the label had to work harder than the fact. The question this line
+   * answers is "how much should everyone bring", which nobody asks on their own
+   * behalf; it is a group's question and it needs a group. TC-K21 runs on a
+   * two-person trip for this reason.
    */
   const forecastCents =
     budgetCents !== null ? budgetCents : totalCents + plannedCents;
   const perHeadCents =
-    headcount > 0 && forecastCents > 0
+    headcount > 1 && forecastCents > 0
       ? Math.round(forecastCents / headcount)
       : null;
 
@@ -139,44 +157,57 @@ export function SpendMeter({
         The trip so far
       </PanelHead>
 
+      {/* **One number unless there are two.** The hero is what has been paid
+          and the line under it was the committed total — but the two are the
+          same figure on every trip where nobody is owed anything, which is most
+          trips most of the time, so the card opened by printing ₫7,000,000
+          twice under two labels. A second label does not make a repeated number
+          into a second fact.
+
+          So `budget-total` rides on whichever element is actually carrying the
+          total: the hero itself when the two agree, the qualifying line when
+          they diverge. That is not a trick to keep the specs green — it is the
+          honest reading. Every `toContainText` in suite K asks "does the total
+          say 95.00", and when the total *is* the hero, the hero is where the
+          answer is. */}
       <p className="flex flex-wrap items-baseline gap-x-1.5">
-        <span
-          data-testid="budget-spent"
-          className="tabular font-display text-2xl font-semibold"
-        >
-          {formatCents(spentCents, currency)}
-        </span>
-        <span className="text-xs text-muted-foreground">paid so far</span>
+        <MaybeTotal wrap={unpaidCents <= 0}>
+          <span
+            data-testid="budget-spent"
+            className={cn(
+              "tabular font-display text-2xl font-semibold",
+              overBudget && "text-destructive",
+            )}
+          >
+            {formatCents(spentCents, currency)}
+          </span>
+        </MaybeTotal>
+        <span className="text-xs text-muted-foreground">paid</span>
       </p>
 
-      {/* The forward-looking figure, kept and labelled rather than promoted.
-          `budget-total` stays on it: this is still the number the bar measures
-          and the number a priced draft lands in, which is what the specs are
-          asserting when they check that logging something moved the total.
+      {/* The forward-looking figure, printed only when it is a different number
+          from the hero — i.e. when something has been priced that nobody has
+          handed money over for yet.
 
           At the body register rather than the fine one. It is the line that
           qualifies the hero above it, and at `text-xs` it sat in the same
           visual class as the hints at the bottom of the card — which is most of
           why this screen read as small grey text with two large numbers in it. */}
-      <p className="tabular text-[0.8125rem] text-muted-foreground">
-        <span
-          data-testid="budget-total"
-          className={cn("font-medium", overBudget ? "text-destructive" : "text-foreground")}
-        >
-          {formatCents(totalCents, currency)}
-        </span>{" "}
-        committed
-        {budgetCents !== null && <> of {formatCents(budgetCents, currency)}</>}
-        {unpaidCents > 0 && (
-          <>
-            {" · "}
-            <span className="font-medium text-foreground">
-              {formatCents(unpaidCents, currency)}
-            </span>{" "}
-            not paid yet
-          </>
-        )}
-      </p>
+      {unpaidCents > 0 && (
+        <p className="tabular text-[0.8125rem] text-muted-foreground">
+          <span
+            data-testid="budget-total"
+            className={cn("font-medium", overBudget ? "text-destructive" : "text-foreground")}
+          >
+            {formatCents(totalCents, currency)}
+          </span>{" "}
+          committed ·{" "}
+          <span className="font-medium text-foreground">
+            {formatCents(unpaidCents, currency)}
+          </span>{" "}
+          unpaid
+        </p>
+      )}
 
       {budgetCents !== null && (
         <>
@@ -198,13 +229,20 @@ export function SpendMeter({
               style={{ width: `${Math.max(filled, totalCents > 0 ? 2 : 0)}%` }}
             />
           </div>
+          {/* The target rides on this line rather than on the total's, because
+              the total's line is now conditional and the budget figure is not
+              — TC-K11 reads it off `spend-meter` and this is the only place it
+              is printed. It also belongs here on the merits: "₫2,100,000 left
+              of ₫6,000,000" is the bar in words, where "committed of the
+              budget" was two facts sharing a sentence. */}
           <p className={cn("tabular text-[0.8125rem]", METER_TEXT[tone])}>
             {overBudget
               ? `${formatCents(totalCents - budgetCents, currency)} over`
               : `${formatCents(budgetCents - totalCents, currency)} left`}
-            {tone === "warn" && (
-              <span className="text-muted-foreground"> · {percent}% of the budget</span>
-            )}
+            <span className="text-muted-foreground">
+              {" "}
+              of {formatCents(budgetCents, currency)}
+            </span>
           </p>
         </>
       )}
@@ -228,9 +266,18 @@ export function SpendMeter({
 
       {draftCount > 0 && (
         <p className="text-xs text-muted-foreground" data-testid="draft-nudge">
-          {/* Counted in the total above and deliberately not in the balances: a
-              share with nobody on the paying side would push the trip off zero.
-              Saying so is what keeps the two numbers from looking like a bug.
+          {/* Eighteen words once, and two of its clauses had stopped being
+              true. It said a draft was missing "an amount **or who paid**",
+              which was right until quick-add started filing against the pot on
+              2026-08-12 — a draft has meant *no amount* and nothing else ever
+              since. The rest explained that such a row counts in the total but
+              not in anyone's balance, which is a real rule and is already
+              carried by the two labelled numbers at the top of this card.
+
+              What is left is a count, and the count is the only part that was
+              ever news. The board prints the same number eight pixels to the
+              left on the `Needs info` pill, where it is *actionable* — this is
+              the version of it that is visible without scrolling the board.
 
               The explicit {" "} is load-bearing. This read "2 expensesstill
               missing an amount" on screen for as long as the nudge has
@@ -240,8 +287,7 @@ export function SpendMeter({
               the source, which is why it survived every review of this file. */}
           {pluralize(draftCount, "expense")}
           {" "}
-          still missing an amount or who paid — counted in the total, not yet in
-          anyone&rsquo;s balance.
+          with no amount yet
         </p>
       )}
 
@@ -254,6 +300,23 @@ export function SpendMeter({
         />
       )}
     </section>
+  );
+}
+
+/**
+ * Puts `budget-total` on the hero when the hero *is* the total.
+ *
+ * A wrapper rather than a conditional attribute, because one element cannot
+ * carry two `data-testid`s and the hero already carries `budget-spent`. The
+ * span adds no layout: it is `contents`, so the flex baseline alignment on the
+ * line above still sees the figure and the label as siblings.
+ */
+function MaybeTotal({ wrap, children }: { wrap: boolean; children: React.ReactNode }) {
+  if (!wrap) return children;
+  return (
+    <span data-testid="budget-total" className="contents">
+      {children}
+    </span>
   );
 }
 
@@ -333,9 +396,7 @@ function BudgetField({
           {error}
         </p>
       ) : (
-        <p className="text-xs text-muted-foreground">
-          Leave it empty to go back to having no budget.
-        </p>
+        <p className="text-xs text-muted-foreground">Empty means no budget.</p>
       )}
     </form>
   );

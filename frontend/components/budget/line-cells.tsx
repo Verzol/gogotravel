@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
-import { setExpenseAmount, setExpenseLine } from "@/app/actions/expenses";
+import { setExpenseLine } from "@/app/actions/expenses";
 import { Input } from "@/components/ui/input";
 import { rateMatchesTotal } from "@/lib/budget/plan";
 import { formatCents } from "@/lib/format";
@@ -11,45 +11,49 @@ import { idleState } from "@/lib/forms";
 import { cn } from "@/lib/utils";
 
 /**
- * The row's editable numbers: `AmountCell` for the total, `RateCells` for the
- * `216,000 × 10` behind it.
- *
- * **They were one strip for half a day and it read as a mostly-empty ruler.**
- * `rate × 1 = ₫2,000,000` stretched across the whole card for three short
- * numbers, and the `× 1` was on almost every row, because almost every cost is
- * one of a thing. Splitting them puts each where it belongs: the total at the
- * end of the description line, aligned with the band's own total; the working
- * on the quiet meta line, and only when there is any.
+ * The row's numbers: `RateCells` for the `216,000 × 10` you type, `AmountCell`
+ * for the total it comes to.
  *
  * **This is the spreadsheet the product is replacing, kept.** Every group trip
  * budget starts life as a sheet with a unit price column, a quantity column and
  * a total column, and the thing people miss when they leave it is being able to
- * click a number and change it. Before this, the row had neither: the rate was
- * a dim `× rate` link that had to be hovered to be found and expanded into two
- * 28px boxes, and **an amount that already existed was plain text** — the only
- * way to correct ₫1,000,000 was to open the dialog. The one number most likely
- * to be wrong was the one number you could not touch.
+ * click a number and change it. The rate used to be a dim `× rate` link that
+ * had to be hovered to be found and expanded into two 28px boxes; the cells are
+ * always on and always in place instead.
+ *
+ * **Two inputs and one result, not three inputs (2026-08-11).** The total was
+ * editable too, and that gave one line two ways to say the same thing with no
+ * rule about which wins: typing 90 over a `30 × 3` left a rate that no longer
+ * multiplied out, and the product then had to invent an amber warning to
+ * explain its own inconsistency. Now the price and the count are the inputs and
+ * the total is what they come to. A cost that is one of a thing has quantity 1,
+ * so the price cell *is* the total field there — which is why this loses no
+ * capability.
  *
  * Three rules hold this together:
  *
  * - **Fixed widths, right-aligned.** Every card in a band is the same width, so
- *   three right-aligned cells of fixed size line up down the column without any
+ *   right-aligned cells of fixed size line up down the column without any
  *   shared grid — and therefore without REG-19, where a header grid and a row
  *   grid computed different `auto` tracks and drifted 180px apart. Nothing here
- *   sizes to its content, so nothing can drift.
- * - **Borderless until you go near it.** A cell shows its outline on hover and
- *   its ring on focus, which is what makes a grid of numbers read as a document
- *   rather than as a form of forty inputs. The affordance is still there for the
- *   keyboard: Tab lands on each cell in turn.
- * - **No `<form>` anywhere.** Three sibling text fields with no submit button
+ *   sizes to its content, so nothing can drift. The widths are measured against
+ *   a *dong* amount: `w-24` cut `1,300,000.00` to `1,300,00`, and a money cell
+ *   truncated mid-digit reads as a different number.
+ * - **A cell looks like a cell.** These were borderless until hover, so a grid
+ *   of numbers would read as a document rather than as forty inputs. It read as
+ *   neither: on a card with no visible field anywhere, three numbers that
+ *   happened to accept typing were three numbers nobody knew they could type
+ *   into. A faint resting fill buys the affordance, and the read-only total
+ *   keeps a transparent rest so the difference between the two is visible
+ *   before you touch anything.
+ * - **No `<form>` anywhere.** Two sibling text fields with no submit button
  *   have no implicit submission at all per the HTML spec, so a form here would
  *   silently swallow Enter — and a form nested in another form is REG-20. Enter
  *   is handled by hand, and blur commits, which is what a spreadsheet does.
  *
- * The unit price and the quantity write through `setExpenseLine`; the total
- * writes through `setExpenseAmount`. Both re-split in the same breath, so a
- * corrected number moves the balances rather than leaving the ledger and the
- * settlement list disagreeing.
+ * Both cells write through `setExpenseLine`, which re-splits in the same
+ * breath, so a corrected number moves the balances rather than leaving the
+ * ledger and the settlement list disagreeing.
  */
 function useCellWrite(tripId: string, expenseId: string) {
   const [pending, startTransition] = useTransition();
@@ -78,53 +82,69 @@ function useCellWrite(tripId: string, expenseId: string) {
 }
 
 /**
- * The total, at the right-hand end of the card's first line.
+ * The total, at the right-hand end of the line. **Read-only since 2026-08-11.**
  *
- * Split from the rate cells because the two answer different questions and want
- * different places. The total is *the* number on the card — it lines up with
- * the band's own total above it and with every other row's — while a unit price
- * is working, and working belongs on the quiet line underneath.
+ * It was an editable cell, on the argument that the number most likely to be
+ * wrong should not be the only one you cannot touch. That argument was right
+ * about the problem and wrong about where to fix it: with a price, a quantity
+ * *and* a total all editable, the line had two ways to say the same thing and
+ * no rule about which wins. Typing 90 into a total under `30 × 3` left a rate
+ * that no longer multiplied out, which the cells then had to flag in amber —
+ * a warning the product invented and then had to explain.
+ *
+ * So the total is what the line *comes to*, and the way to change it is the
+ * price. A cost that is simply one of a thing has quantity 1, where the price
+ * cell and the total are the same number and typing into the price is typing
+ * the total — which is what makes this a simplification rather than a lost
+ * capability. The dialog still takes an amount directly, and quick-add still
+ * reads one off the end of a typed line.
+ *
+ * An `<output>` rather than a `<span>`: it is the result of a calculation shown
+ * beside the fields that produce it, which is the element's whole definition,
+ * and it carries an accessible name so a screen reader reads "Total for
+ * Homestay" instead of a bare number.
  */
 export function AmountCell({
-  tripId,
-  expenseId,
   description,
   amountCents,
   currency,
-  disabled,
 }: {
-  tripId: string;
-  expenseId: string;
   description: string;
   amountCents: number | null;
   currency: string;
-  disabled?: boolean;
 }) {
-  const { pending, write } = useCellWrite(tripId, expenseId);
-
   return (
-    <NumberCell
-      plain={amountCents === null ? "" : String(amountCents / 100)}
-      display={amountCents === null ? "" : formatCents(amountCents, currency)}
-      placeholder="How much?"
-      label={`Amount for ${description}`}
-      testId="expense-amount"
-      width="w-36"
-      disabled={disabled || pending}
-      emphasis
-      onCommit={(next) => write(setExpenseAmount, { amount: next }, ["amount"])}
-    />
+    <output
+      data-testid="expense-amount"
+      aria-label={`Total for ${description}`}
+      // Same box as a cell so the column still lines up, minus every
+      // affordance: no resting fill, no hover border, not focusable.
+      className={cn(
+        // Narrower below `sm`: the whole line is 480px of fixed cells and
+        // controls, which is wider than a phone, and a money column that runs
+        // off the side of the screen is worse than one that shows fewer digits.
+        "tabular flex h-8 w-28 items-center justify-end px-1.5 text-[1.0625rem] font-semibold sm:w-36",
+        amountCents === null ? "text-muted-foreground/60" : "text-foreground",
+      )}
+    >
+      {/* An em dash, not a blank. A row with no price yet has no total, and an
+          empty box at the end of the line reads as a field waiting to be
+          filled — which is exactly the invitation this cell no longer makes. */}
+      {amountCents === null ? "—" : formatCents(amountCents, currency)}
+    </output>
   );
 }
 
 /**
- * `500,000 × 4` — the working behind the total, on the meta line.
+ * `500,000 × 4` — the price and the count, on the line itself.
  *
- * **There is no `= total` here and no `× 1`.** The equals sign spanned the whole
- * card for a three-character sum and the quantity read "1" on almost every row,
- * because almost every cost is one of a thing. `formatLineRate` had this right
- * before the cells replaced it: a column of "× 1" stands between the reader and
- * the handful of rows where the multiplier is the interesting part.
+ * **Always on, blank or not (2026-08-11).** These used to hide behind a hover
+ * until a price existed, on the argument that `× 1` is noise on almost every
+ * row. True of a *rendered* `× 1`, and false of an empty cell: a group trip
+ * budget is a sheet with a unit-price column and a quantity column, those two
+ * numbers are half of why anybody opens it, and a cell nobody can see is a cell
+ * nobody fills in. The placeholder is the invitation; the row's `=` and total
+ * complete the sum to the right of them.
  */
 export function RateCells({
   tripId,
@@ -161,10 +181,13 @@ export function RateCells({
         // if the price were not sent alongside it.
         plain={unitCents === null ? "" : String(unitCents / 100)}
         display={unitCents === null ? "" : formatCents(unitCents, currency)}
-        placeholder="rate"
+        placeholder="price"
         label={`Unit price for ${description}`}
         testId="rate-unit"
-        width="w-24"
+        // Wide enough for a unit price in dong. `w-24` truncated
+        // "1,300,000.00" to "1,300,00" — a number cut off mid-digit reads as a
+        // different number, which is the one failure a money cell cannot have.
+        width="w-24 sm:w-32"
         disabled={disabled || pending}
         stale={stale}
         onCommit={(next) =>
@@ -285,14 +308,21 @@ function NumberCell({
         stale ? "This rate no longer multiplies out to the total." : undefined
       }
       className={cn(
-        "tabular h-6 rounded px-1 text-right text-[0.8125rem]",
-        // A document, not a form: no border until the pointer or the keyboard
-        // says otherwise. `border-transparent` rather than `border-0` so the
-        // cell does not change width when its outline appears.
-        "border-transparent bg-transparent hover:border-input",
-        "disabled:cursor-default disabled:opacity-70 disabled:hover:border-transparent",
+        "tabular h-7 rounded px-1.5 text-right text-sm text-foreground",
+        // **A cell that looks like a cell (2026-08-11).** These were borderless
+        // until hover, on the argument that a grid of numbers should read as a
+        // document rather than as forty inputs. It read as neither: on a card
+        // with no visible field anywhere, three numbers that happened to accept
+        // typing were three numbers nobody knew they could type into, and
+        // entering an amount was the loudest complaint about this screen. A
+        // faint resting fill costs the document look and buys the affordance,
+        // which is the trade a spreadsheet makes too.
+        "border-transparent bg-muted/50 hover:bg-muted hover:border-input",
+        "placeholder:text-muted-foreground/70",
+        "disabled:cursor-default disabled:bg-transparent disabled:opacity-70 disabled:hover:border-transparent",
         width,
-        emphasis && "h-8 px-1.5 text-[1.125rem] font-semibold text-foreground",
+        emphasis &&
+          "h-8 text-[1.0625rem] font-semibold text-foreground bg-transparent hover:bg-muted",
         // Said in a colour *and* in the title above, because a colour on its own
         // is the one warning nobody is obliged to notice.
         stale && "text-status-maybe",
@@ -301,10 +331,16 @@ function NumberCell({
   );
 }
 
-/** The × between the two rate cells. Punctuation, so it is hidden. */
-function Operator({ children }: { children: React.ReactNode }) {
+/**
+ * The `×` between the two rate cells, and the `=` before the total.
+ *
+ * Punctuation, so it is hidden from a screen reader — the cells' own labels
+ * ("Unit price for Homestay", "Quantity for Homestay") already say what each
+ * number is, and "times" read aloud between them adds nothing.
+ */
+export function Operator({ children }: { children: React.ReactNode }) {
   return (
-    <span aria-hidden className="text-[0.8125rem] text-muted-foreground">
+    <span aria-hidden className="shrink-0 text-sm text-muted-foreground">
       {children}
     </span>
   );

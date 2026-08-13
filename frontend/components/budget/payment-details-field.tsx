@@ -14,6 +14,20 @@ import { idleState } from "@/lib/forms";
 /**
  * Where you want your money sent back to.
  *
+ * **PARKED 2026-08-13 — nothing renders this.** The owner set the bank surface
+ * aside for later, so this component and the QR it fed came off the settling-up
+ * panel together. Nothing was deleted below it: `savePaymentDetails`, the
+ * `payment_details` table and its RLS policy, `lib/budget/vietqr.ts` and
+ * `lib/budget/qr.ts` are all intact and no row was touched. Reviving it is
+ * rendering this again plus the QR block in balance-panel.tsx, and putting the
+ * Suspense boundary back in the budget page — see the comment there, because
+ * the boundary existed for `listPaymentDetails` and nothing else.
+ *
+ * Why it went as a pair with the QR: a "Pay by QR" toggle with no way left to
+ * store an account is a control that can never light up. The two "Getting money
+ * back" rows in docs/GoGoTravel-Scope.csv say what is on hold and what the
+ * owner wants next (a link straight to a fund or a wallet).
+ *
  * Deliberately small and deliberately last on the panel. Nobody has to fill it
  * in — the budget works untouched, and the only thing an empty one costs is the
  * QR on the rows where somebody owes you. Asking for an account number before
@@ -86,7 +100,7 @@ export function PaymentDetailsField({
       >
         {accountNumber
           ? `Paid back to ${bankName(bankCode ?? "")} · ${accountNumber}`
-          : "Add where people should pay you"}
+          : "Where people pay you"}
       </Button>
     );
   }
@@ -169,9 +183,13 @@ export function PaymentDetailsField({
           {error}
         </p>
       ) : (
+        // The privacy claim survives the trim on purpose: it is the reason
+        // `payment_details` is a separate table with its own RLS rather than a
+        // column on `users`, whose SELECT policy is `USING (true)`. What went
+        // was "Clear both fields to remove it", which is discoverable by doing
+        // it.
         <p className="text-xs text-muted-foreground">
-          Only people you share a trip with can see this. Clear both fields to
-          remove it.
+          Only people on this trip can see it.
         </p>
       )}
     </form>

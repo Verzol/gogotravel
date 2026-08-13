@@ -31,13 +31,22 @@ import {
   expenseCard,
   joinAs,
   openDialog,
+  openRow,
   quickAdd,
   setAmount,
   setRate,
 } from "../support/fixtures";
 
 const BALANCE_ROW = '[data-testid="balance-row"]';
-const SETTLEMENT_ROW = '[data-testid="settlement-row"]';
+/**
+ * A person's row that still asks for money, either way round.
+ *
+ * There is no separate suggested-transfer list since 2026-08-11: the panel is
+ * one row per member settling against the pot, and `data-direction` is set only
+ * where the net is non-zero. So "how many transfers are outstanding" is now
+ * "how many rows carry a direction", which is what this locator counts.
+ */
+const OUTSTANDING_ROW = '[data-testid="balance-row"][data-direction]';
 
 test.describe("budget", () => {
   test.use({ storageState: STORAGE_STATE.owner });
@@ -139,6 +148,7 @@ test.describe("budget", () => {
       await addExpense(page, trip.id, { description: "Hotel", amount: "100.00" });
       await expect(page.getByTestId("budget-total")).toContainText("100.00");
 
+      await openRow(page, "Hotel");
       await page.getByRole("button", { name: "Edit Hotel" }).click();
       await dialog(page).getByLabel(/^Amount/).fill("120.00");
       await dialog(page).getByLabel("What for").fill("Hotel, two nights");
@@ -163,6 +173,7 @@ test.describe("budget", () => {
       await addExpense(page, trip.id, { description: "Beers", amount: "15.00" });
       await expect(page.getByTestId("budget-total")).toContainText("40.00");
 
+      await openRow(page, "Beers");
       await page.getByRole("button", { name: "Delete Beers" }).click();
       await page.getByRole("button", { name: "Delete" }).last().click();
 
@@ -191,21 +202,34 @@ test.describe("budget", () => {
         // "2 of 2" rather than the old "2 ways": the row now names the roster
         // size as well as the share count, so a split that quietly left
         // somebody out reads as "1 of 2" instead of looking correct.
-        await expect(expenseCard(page, "Rounding")).toContainText("Split 2 of 2");
+        // "2 of 2", not "Split 2 of 2": the row says who is sharing with faces
+        // under a "Shared by" label since 2026-08-11, so the word "Split" is
+        // gone and the count — which is what this asserts — is on its own
+        // element. Asserted there rather than on the row so it cannot pass on
+        // some other "2 of 2" elsewhere in the card.
+        await expect(
+          expenseCard(page, "Rounding").getByTestId("expense-split"),
+        ).toContainText("2 of 2");
 
         // Organizer paid 0.05 and owes 0.03, so is up 0.02; the guest owes
-        // 0.02. Balances sum to zero, which calculateSettlements insists on.
-        // Matched loosely on purpose: Intl renders USD as "US$0.02" here and
-        // could reasonably render it as "$0.02" elsewhere. The sign and the
-        // figure are what this row is about.
+        // 0.02. Balances sum to zero, which lib/settlement.ts insists on, and
+        // the 0.05/2 rounding lands on somebody rather than evaporating.
+        //
+        // **Everyone settles with the pot since 2026-08-11**, so both people
+        // have something to do rather than one paying the other: the one who
+        // fronted it gets 0.02 back out, the one who owes puts 0.02 in. The
+        // figures are matched loosely because Intl renders USD as "US$0.02"
+        // here and could reasonably render it as "$0.02" elsewhere.
         const balances = page.locator(BALANCE_ROW);
         await expect(balances).toHaveCount(2);
-        await expect(balances.filter({ hasText: /\+\D*0\.02/ })).toHaveCount(1);
-        await expect(balances.filter({ hasText: /-\D*0\.02/ })).toHaveCount(1);
 
-        // Two people settle in one transfer — at most n − 1.
-        await expect(page.locator(SETTLEMENT_ROW)).toHaveCount(1);
-        await expect(page.locator(SETTLEMENT_ROW)).toContainText("0.02");
+        await expect(page.locator(OUTSTANDING_ROW)).toHaveCount(2);
+        await expect(
+          page.locator('[data-testid="balance-row"][data-direction="owed"]'),
+        ).toContainText(/Gets back\D*0\.02/);
+        await expect(
+          page.locator('[data-testid="balance-row"][data-direction="owes"]'),
+        ).toContainText(/Needs to pay\D*0\.02/);
       } finally {
         await guest.context.close();
       }
@@ -237,6 +261,15 @@ test.describe("budget", () => {
 
         // UC-24: their own, yes; the organizer's, no. The control is absent
         // rather than present-and-refused.
+        //
+        // Both rows are opened first, and it is `getByRole` that makes that
+        // necessary rather than fussiness: the pencil and the bin live in the
+        // row's detail since 2026-08-11, a shut detail is `display: none`, and
+        // an element outside the accessibility tree is not a `button` with a
+        // name — so a *present* control and an absent one both count 0. Opening
+        // the row is what makes the assertion measure permission again.
+        await openRow(guest.page, "Viewer taxi");
+        await openRow(guest.page, "Organizer lunch");
         await expect(
           guest.page.getByRole("button", { name: "Edit Viewer taxi" }),
         ).toHaveCount(1);
@@ -250,6 +283,7 @@ test.describe("budget", () => {
         // The organizer can touch both — theirs by authorship, the viewer's by
         // being the organizer.
         await page.goto(`/trips/${trip.id}/budget`);
+        await openRow(page, "Viewer taxi");
         await expect(
           page.getByRole("button", { name: "Edit Viewer taxi" }),
         ).toHaveCount(1);
@@ -284,11 +318,12 @@ test.describe("budget", () => {
       // Picked Food, filed under Food — the picker beside the box is the
       // answer, so nothing has to be categorised as a second step.
       await expect(categoryOf(page, "Dinner")).toContainText("Food");
-      // The amount is a cell now, so it is a *value* and not row text —
-      // `toContainText` reads text content and an input has none.
+      // The total is read-only text again since 2026-08-11 — it is what the
+      // line comes to, not a field — so this reads its content rather than a
+      // value. The price cell beside it is the input.
       await expect(
         expenseCard(page, "Dinner").getByTestId("expense-amount"),
-      ).toHaveValue(/45\.50/);
+      ).toContainText("45.50");
       await expect(page.getByTestId("budget-total")).toContainText("45.50");
 
       // "450k" is how the amount gets said out loud, and typing the zeros
@@ -296,7 +331,7 @@ test.describe("budget", () => {
       await quickAdd(page, "Travel", "Grab 12k");
       await expect(
         expenseCard(page, "Grab").getByTestId("expense-amount"),
-      ).toHaveValue(/12,000/);
+      ).toContainText("12,000");
     } finally {
       await deleteTrip(page, trip.id, trip.name);
     }
@@ -314,40 +349,57 @@ test.describe("budget", () => {
 
       const card = expenseCard(page, "Airport transfer");
       await expect(card).toHaveAttribute("data-draft", "true");
-      // Asserted on the picker rather than in the row's prose. The meta line
-      // used to open with "Nobody assigned yet" while the picker beside it read
-      // "Who paid?" — one fact, printed twice, and worth two of the three lines
-      // every row was tall. The picker is the payer now.
-      await expect(card.getByTestId("paying-side")).toContainText("Who paid?");
+      // **What makes this a draft is the missing amount, and only that
+      // (2026-08-12).** Quick-add used to leave the paying side blank as well,
+      // so this row had two blanks; it now defaults to the pot, which is the
+      // arrangement the rest of the screen already assumes. The picker is
+      // asserted rather than the row's prose because the meta line used to open
+      // with "Nobody assigned yet" while the picker beside it said the same
+      // thing — one fact, printed twice.
+      await expect(card.getByTestId("paying-side")).toContainText("The pot");
 
-      // No amount and no paying side, so nothing is owed to anybody yet and the
-      // nudge says so rather than leaving two numbers looking inconsistent.
+      // No amount, so there is no share to owe anybody and the nudge says so
+      // rather than leaving two numbers looking inconsistent.
       await expect(page.getByTestId("draft-nudge")).toContainText("1 expense");
-      await expect(page.locator(SETTLEMENT_ROW)).toHaveCount(0);
+      await expect(page.locator(OUTSTANDING_ROW)).toHaveCount(0);
 
       // The blank is a field in the row, not a link to a dialog containing one.
-      await card.getByLabel("Amount for Airport transfer").fill("30.00");
-      await card.getByLabel("Amount for Airport transfer").press("Enter");
+      await card.getByLabel("Unit price for Airport transfer").fill("30.00");
+      await card.getByLabel("Unit price for Airport transfer").press("Enter");
 
       await expect(page.getByTestId("budget-total")).toContainText("30.00");
-      // Still a draft: an amount alone does not say who is owed for it.
+      // And with the pot already on the paying side, the amount is the last
+      // blank: the row joins the ledger, splits in the same gesture, and the
+      // roster owes the pot for it.
+      await expect(expenseCard(page, "Airport transfer")).not.toHaveAttribute(
+        "data-draft",
+        "true",
+      );
+      await expect(page.getByTestId("draft-nudge")).toHaveCount(0);
+
+      const owing = page.locator(OUTSTANDING_ROW);
+      await expect(owing).toHaveCount(1);
+      await expect(owing).toHaveAttribute("data-direction", "owes");
+
+      // The picker is still what moves a row in and out of the ledger, in both
+      // directions: take the paying side away and the balances let go of it.
+      //
+      // Behind the disclosure, because an *answered* paying side lives in the
+      // row's detail — only the unanswered one is kept on the front line, where
+      // the board is scanned for it.
+      await openRow(page, "Airport transfer");
+      await chooseOption(
+        page,
+        expenseCard(page, "Airport transfer").getByTestId("paying-side"),
+        { label: "Who paid?" },
+      );
+
       await expect(expenseCard(page, "Airport transfer")).toHaveAttribute(
         "data-draft",
         "true",
       );
-
-      // Assigning the paying side is what puts it in the ledger, and it splits
-      // in the same gesture.
-      await chooseOption(
-        page,
-        expenseCard(page, "Airport transfer").getByTestId("paying-side"),
-        { label: "The fund" },
-      );
-
-      await expect(
-        expenseCard(page, "Airport transfer").getByTestId("paying-side"),
-      ).toContainText("The fund");
-      await expect(page.getByTestId("draft-nudge")).toHaveCount(0);
+      await expect(page.getByTestId("draft-nudge")).toContainText("1 expense");
+      await expect(page.locator(OUTSTANDING_ROW)).toHaveCount(0);
     } finally {
       await deleteTrip(page, trip.id, trip.name);
     }
@@ -366,6 +418,7 @@ test.describe("budget", () => {
 
       // The picker, not the drag. Both write the same thing through the same
       // handler; TC-K26 is the one that exercises the drag.
+      await openRow(page, "Ferry ticket");
       await chooseOption(page, categoryOf(page, "Ferry ticket"), "Travel");
       await expect(categoryOf(page, "Ferry ticket")).toContainText("Travel");
 
@@ -412,23 +465,27 @@ test.describe("budget", () => {
       await addToFund(page, trip.id, "100.00");
       await expect(page.getByTestId("fund-remaining")).toContainText("100.00");
 
+      // No dropdown here any more: quick-add files a cost against the pot by
+      // default (2026-08-12), which is the arrangement this whole spec is
+      // about. The picker is exercised from both directions in TC-K08.
       await quickAdd(page, "Stay", "Guesthouse 40.00");
-      await chooseOption(
-        page,
+      await expect(
         expenseCard(page, "Guesthouse").getByTestId("paying-side"),
-        { label: "The fund" },
-      );
+      ).toContainText("The pot");
 
       // 100 in, 40 out. The panel answers the question somebody asks standing
       // at a counter, which reading a settlement list backwards does not.
       await expect(page.getByTestId("fund-remaining")).toContainText("60.00");
 
-      // And the same 60 falls out of the settlement pass without a rule about
-      // refunds: the organizer put 100 in and owes 40, so the fund owes them 60.
-      const settlements = page.locator(SETTLEMENT_ROW);
-      await expect(settlements).toHaveCount(1);
-      await expect(settlements).toContainText("The fund");
-      await expect(settlements).toContainText("60.00");
+      // And the same 60 falls out of the balances without a rule about refunds:
+      // the organizer put 100 in and owes 40, so the pot owes them 60 back.
+      // **This is the end-of-trip refund**, and there is no code anywhere that
+      // knows the word — it is one person's net, settled against the pot like
+      // every other row.
+      const outstanding = page.locator(OUTSTANDING_ROW);
+      await expect(outstanding).toHaveCount(1);
+      await expect(outstanding).toHaveAttribute("data-direction", "owed");
+      await expect(outstanding).toContainText("60.00");
     } finally {
       await deleteTrip(page, trip.id, trip.name);
     }
@@ -474,37 +531,45 @@ test.describe("budget", () => {
     const trip = await createTrip(page, "Ledger filter");
 
     try {
-      // Quick-add leaves the paying side open, so this one is a draft; the
-      // dialog names a payer, so that one is not.
+      // **A draft is a row with no amount now (2026-08-12).** Quick-add used to
+      // leave the paying side open as well, so any quick-added line was a
+      // draft; it defaults to the pot, so the only blank it can still leave is
+      // the number. That is what "needs info" means on this board.
       await addExpense(page, trip.id, {
         description: "Museum tickets",
         amount: "30.00",
         category: "Tickets",
       });
-      await quickAdd(page, "Food", "Street food 12.00");
+      await quickAdd(page, "Food", "Street food");
 
       await expect(page.locator(EXPENSE_ROW)).toHaveCount(2);
 
-      await page.getByTestId("filter-drafts").click();
+      const chip = page.getByTestId("filter-drafts");
+      await expect(chip).toContainText("1");
+
+      await chip.click();
       const rows = page.locator(EXPENSE_ROW);
       await expect(rows).toHaveCount(1);
       await expect(rows).toContainText("Street food");
 
-      // "Mine" is the other cut, and it is the complement here: the dialog
-      // named a payer, quick-add left the draft belonging to nobody.
+      // **One chip, and pressing it again is how the view is cleared
+      // (2026-08-13).** There were three pills and a "Show everything" button;
+      // "All" only ever undid the other two and "Mine" answered a question the
+      // card itself answers once it is opened. A toggle needs neither.
       //
-      // There is no category filter to compose with any more. Every category is
-      // a band and all of them are on screen, so filtering to one would hide the
+      // There is no category filter to compose with either. Every category is a
+      // band and all of them are on screen, so filtering to one would hide the
       // comparison the board exists to make — the same argument that retired the
       // day strip, applied to the axis that replaced it.
-      await page.getByTestId("filter-mine").click();
-      const mine = page.locator(EXPENSE_ROW);
-      await expect(mine).toHaveCount(1);
-      await expect(mine).toContainText("Museum tickets");
+      await chip.click();
+      await expect(page.locator(EXPENSE_ROW)).toHaveCount(2);
 
-      // And one control clears the view, which is the thing a partial view most
-      // needs and the sections never had.
-      await page.getByTestId("clear-filters").click();
+      // And the whole row goes once nothing needs an amount: a control that is
+      // usually a no-op is chrome, one that appears when it has something to do
+      // is a prompt. Pricing the draft is also what proves the filter cannot
+      // strand the board — the chip carrying the way back would be unmounted.
+      await setAmount(page, "Street food", "12.00");
+      await expect(chip).toHaveCount(0);
       await expect(page.locator(EXPENSE_ROW)).toHaveCount(2);
     } finally {
       await deleteTrip(page, trip.id, trip.name);
@@ -531,11 +596,13 @@ test.describe("budget", () => {
         // people who are, and the row says so — "1 of 2" rather than a number
         // that looks right until somebody checks who is in it.
         await addExpense(page, trip.id, { description: "Dinner", amount: "40.00" });
-        await expect(expenseCard(page, "Dinner")).toContainText("Split 1 of 2");
+        await expect(
+          expenseCard(page, "Dinner").getByTestId("expense-split"),
+        ).toContainText("1 of 2");
 
         // The organizer paid it and is the only one sharing it, so nobody owes
         // anybody: a settlement here would be the bug this guards against.
-        await expect(page.locator(SETTLEMENT_ROW)).toHaveCount(0);
+        await expect(page.locator(OUTSTANDING_ROW)).toHaveCount(0);
       } finally {
         await guest.context.close();
       }
@@ -556,31 +623,47 @@ test.describe("budget", () => {
     try {
       const guest = await joinAs(browser, page, trip.id, "viewer");
       try {
-        // The organizer fronts 40.00 for two people, so the guest owes 20.00
-        // and there is exactly one transfer to make.
+        // The organizer fronts 40.00 for two people. **Both of them now have
+        // something to do**, because everybody settles with the pot rather than
+        // with each other: the guest owes 20.00 in, and the organizer is 20.00
+        // out of pocket and gets it back out.
         await addExpense(page, trip.id, { description: "Dinner", amount: "40.00" });
-        await expect(page.locator(SETTLEMENT_ROW)).toHaveCount(1);
+        await expect(page.locator(OUTSTANDING_ROW)).toHaveCount(2);
 
-        await page.getByTestId("mark-paid").click();
+        const owes = page.locator(
+          '[data-testid="balance-row"][data-direction="owes"]',
+        );
+        await owes.getByTestId("mark-paid").click();
 
-        // Not a flag on the suggestion — the recorded transfer lands in the
-        // balance map as an ordinary pair of entries, so the suggestion is
-        // simply not recomputed. Nothing in lib/settlement.ts knows what "paid
-        // off" means.
-        await expect(page.locator(SETTLEMENT_ROW)).toHaveCount(0);
-        await expect(page.locator('[data-testid="recorded-row"]')).toHaveCount(1);
+        // Not a flag on a suggestion — the recorded transfer lands in the
+        // balance map as an ordinary pair of entries, so the row goes quiet
+        // because its net moved. Nothing in lib/settlement.ts knows what "paid
+        // off" means. The pot is now holding the 20.00, so the person who
+        // fronted it is still owed and is the one row left.
+        await expect(page.locator(OUTSTANDING_ROW)).toHaveCount(1);
+        await expect(page.locator(OUTSTANDING_ROW)).toHaveAttribute(
+          "data-direction",
+          "owed",
+        );
 
-        // And it survives a reload, which is what proves it reached the table
-        // rather than only the screen.
+        // It survives a reload, which is what proves it reached the table
+        // rather than only the screen. The history folded into the person it is
+        // about, so it is inside that row's own detail rather than a third
+        // list — which is why the row has to be opened to see it.
         await page.reload();
+        await page
+          .locator('[data-testid="balance-row"][data-settled="true"]')
+          .getByTestId("balance-detail-toggle")
+          .click();
         await expect(page.locator('[data-testid="recorded-row"]')).toHaveCount(1);
-        await expect(page.locator(SETTLEMENT_ROW)).toHaveCount(0);
 
-        // Everyone is square, so both balances read zero — the transfer moved
-        // two numbers, not one.
+        // Paying the last one out empties the pot and squares everybody.
+        await page.locator(OUTSTANDING_ROW).getByTestId("mark-paid").click();
+        await expect(page.locator(OUTSTANDING_ROW)).toHaveCount(0);
+
         const rows = page.locator(BALANCE_ROW);
         await expect(rows).toHaveCount(2);
-        await expect(rows.first()).toContainText("0.00");
+        await expect(rows.first()).toContainText("All square");
       } finally {
         await guest.context.close();
       }
@@ -622,10 +705,12 @@ test.describe("budget", () => {
         await boxes.nth(1).uncheck();
         await form.getByRole("button", { name: "Add expense" }).click();
 
-        await expect(expenseCard(page, "Beers")).toContainText("Split 1 of 2");
+        await expect(
+          expenseCard(page, "Beers").getByTestId("expense-split"),
+        ).toContainText("1 of 2");
         // One person carrying the whole thing they also paid for means nobody
         // owes anybody.
-        await expect(page.locator(SETTLEMENT_ROW)).toHaveCount(0);
+        await expect(page.locator(OUTSTANDING_ROW)).toHaveCount(0);
       } finally {
         await guest.context.close();
       }
@@ -667,11 +752,31 @@ test.describe("budget", () => {
         page.locator('[data-testid="category-heading"][data-category="stay"]'),
       ).toContainText("0.00");
 
-      // And the unfiled pile is a real band with a real total, not an absence —
-      // it is where a quick-add with no category beside it lands.
+      // **The unfiled pile is the one band that comes and goes**, and since
+      // 2026-08-11 it also leads rather than trails. With nothing in it there
+      // is no band: it is not a kind of cost, it is the absence of one, and
+      // nothing is ever dropped *into* it — so an empty one would be a
+      // permanent "Drop a cost here" above Food on every trip that had
+      // bothered to file anything.
       await expect(
         page.locator('[data-testid="category-group"][data-category="uncategorised"]'),
-      ).toBeVisible();
+      ).toHaveCount(0);
+
+      // Give it a row and it is a real band with a real total, sitting first,
+      // which is where a cost you have not filed yet belongs: directly under
+      // the box that made it, a short drag *down* from being sorted out.
+      await quickAdd(page, "Uncategorised", "Souvenirs 5.00");
+      const unfiled = page.locator(
+        '[data-testid="category-group"][data-category="uncategorised"]',
+      );
+      await expect(unfiled).toBeVisible();
+      await expect(
+        page.locator('[data-testid="category-heading"][data-category="uncategorised"]'),
+      ).toContainText("5.00");
+      // First on the board, ahead of the starter set.
+      await expect(
+        page.locator('[data-testid="category-group"]').first(),
+      ).toHaveAttribute("data-category", "uncategorised");
     } finally {
       await deleteTrip(page, trip.id, trip.name);
     }
@@ -754,7 +859,7 @@ test.describe("budget", () => {
       // And it re-split in the same breath, or the ledger and the settlement
       // list would be describing different money.
       await expect(row.getByTestId("expense-split")).toContainText("1 of 1");
-      await expect(row.getByTestId("expense-amount")).toHaveValue(/95\.00/);
+      await expect(row.getByTestId("expense-amount")).toContainText("95.00");
 
       await page.reload();
       await expect(page.getByTestId("budget-total")).toContainText("95.00");
@@ -779,7 +884,7 @@ test.describe("budget", () => {
       const row = expenseCard(page, "Homestay");
       // Both numbers read back as typed, and the third is their product.
       await expect(row.getByTestId("rate-quantity")).toHaveValue("4");
-      await expect(row.getByTestId("expense-amount")).toHaveValue(/50\.00/);
+      await expect(row.getByTestId("expense-amount")).toContainText("50.00");
 
       // **The product is money, and this is the half of the rule that changed
       // on 2026-08-10.** It used to land in `estimated_cents` because the row
@@ -788,10 +893,12 @@ test.describe("budget", () => {
       // with this one rather than contrasting with it.
       await expect(page.getByTestId("budget-total")).toContainText("50.00");
 
-      // Still a draft: an amount alone has never been enough to owe anybody
-      // anything, and nobody has said who paid.
-      await expect(row).toHaveAttribute("data-draft", "true");
-      await expect(page.getByTestId("draft-nudge")).toContainText("1 expense");
+      // And pricing it is what finishes it. Until 2026-08-12 this row stayed a
+      // draft — an amount alone said nothing about who was owed — but the pot
+      // is on the paying side from the moment the line is typed, so the rate
+      // cells fill the last blank and the split happens in the same gesture.
+      await expect(row).not.toHaveAttribute("data-draft", "true");
+      await expect(page.getByTestId("draft-nudge")).toHaveCount(0);
     } finally {
       await deleteTrip(page, trip.id, trip.name);
     }
@@ -814,7 +921,7 @@ test.describe("budget", () => {
       // The product replaces the amount and re-splits. Same destination as
       // TC-K23 now: a rate is money wherever it is typed.
       const row = expenseCard(page, "Bike hire");
-      await expect(row.getByTestId("expense-amount")).toHaveValue(/60\.00/);
+      await expect(row.getByTestId("expense-amount")).toContainText("60.00");
       await expect(page.getByTestId("budget-total")).toContainText("60.00");
 
       // Quantity is units bought, never the number of people sharing. One
@@ -837,6 +944,7 @@ test.describe("budget", () => {
       await quickAdd(page, "Travel", "Coach tickets 40.00");
 
       const row = expenseCard(page, "Coach tickets");
+      await openRow(page, "Coach tickets");
       await row.getByTestId("expense-note").click();
       await row.getByLabel("Note for Coach tickets").fill("Dự kiến");
       await row.getByLabel("Note for Coach tickets").press("Enter");
@@ -892,6 +1000,49 @@ test.describe("budget", () => {
     }
   });
 
+  test("TC-K28 a pot total is split equally into a deposit per person", async ({
+    page,
+    browser,
+  }) => {
+    test.slow();
+    test.skip(!second, "Needs E2E_VIEWER_EMAIL / E2E_VIEWER_PASSWORD.");
+
+    const trip = await createTrip(page, "Split the pot");
+
+    try {
+      const guest = await joinAs(browser, page, trip.id, "viewer");
+      try {
+        await page.goto(`/trips/${trip.id}/budget`);
+        await page.getByTestId("set-deposit").click();
+
+        // Per person is the default mode, and the box says so — the roster
+        // stores a per-head figure whichever way it was arrived at.
+        await expect(page.getByLabel(/^Deposit per person/)).toBeVisible();
+
+        await page.getByRole("button", { name: "Total" }).click();
+        await page.getByLabel(/^Total in the pot/).fill("100");
+
+        // The division is shown before it is saved, because the each is what
+        // gets stored and it is rounded up — 100 between 2 is exact here, and
+        // the preview is what makes the rounded case honest.
+        const split = page.getByTestId("deposit-split");
+        await expect(split).toContainText("2 people");
+        await expect(split).toContainText("50.00");
+
+        await page.getByRole("button", { name: "Save" }).click();
+
+        // Stored per head: the roster asks each person for their half, not for
+        // the whole pot.
+        await expect(page.getByTestId("deposit-panel")).toContainText("50.00");
+        await expect(page.getByTestId("deposit-status")).toContainText("waiting on 2");
+      } finally {
+        await guest.context.close();
+      }
+    } finally {
+      await deleteTrip(page, trip.id, trip.name);
+    }
+  });
+
   test("TC-K18 an estimate on a draft counts toward nothing", async ({ page }) => {
     test.slow();
     const trip = await createTrip(page, "Estimate");
@@ -901,6 +1052,7 @@ test.describe("budget", () => {
       await quickAdd(page, "Stay", "Guesthouse");
 
       const card = expenseCard(page, "Guesthouse");
+      await openRow(page, "Guesthouse");
       await card.getByTestId("expense-estimate").click();
       await page.getByLabel("Estimate for Guesthouse").fill("300");
       await page.getByLabel("Estimate for Guesthouse").press("Enter");
@@ -915,8 +1067,8 @@ test.describe("budget", () => {
 
       // Filling in the real amount is what moves it, and the estimate stays as
       // the record of what was guessed.
-      await card.getByLabel("Amount for Guesthouse").fill("280.00");
-      await card.getByLabel("Amount for Guesthouse").press("Enter");
+      await card.getByLabel("Unit price for Guesthouse").fill("280.00");
+      await card.getByLabel("Unit price for Guesthouse").press("Enter");
       await expect(page.getByTestId("budget-total")).toContainText("280.00");
     } finally {
       await deleteTrip(page, trip.id, trip.name);
@@ -994,46 +1146,66 @@ test.describe("budget", () => {
     }
   });
 
-  test("TC-K21 the plan says roughly what each person is in for", async ({ page }) => {
+  test("TC-K21 the plan says roughly what each person is in for", async ({
+    page,
+    browser,
+  }) => {
     test.slow();
+    test.skip(!second, "Needs E2E_VIEWER_EMAIL / E2E_VIEWER_PASSWORD.");
+
     const trip = await createTrip(page, "Plan per head");
 
     try {
       await page.goto(`/trips/${trip.id}/budget`);
 
-      // Nothing logged, nothing planned and no budget: there is nothing to
-      // divide, and a line saying "≈ 0.00 each" would be a claim about a trip
-      // nobody has costed yet.
-      await expect(page.getByTestId("per-head-estimate")).toHaveCount(0);
+      // **A second member is the point, not scaffolding.** This ran on a solo
+      // trip until 2026-08-13, where the forecast divides by one and therefore
+      // prints the trip total a second time under a different label. The line
+      // is not drawn at all below two people now — "how much should everyone
+      // bring" is a group's question — so a solo fixture would be asserting
+      // that an absent element contains a number.
+      const guest = await joinAs(browser, page, trip.id, "viewer");
+      try {
+        await page.goto(`/trips/${trip.id}/budget`);
 
-      await quickAdd(page, "Food", "Dinner 40.00");
-      const perHead = page.getByTestId("per-head-estimate");
-      await expect(perHead).toContainText("40.00");
-      await expect(perHead).toContainText("1 person");
+        // Nothing logged, nothing planned and no budget: there is nothing to
+        // divide, and a line saying "≈ 0.00 each" would be a claim about a trip
+        // nobody has costed yet.
+        await expect(page.getByTestId("per-head-estimate")).toHaveCount(0);
 
-      // An estimate on an unpriced draft is money nobody has spent, so it stays
-      // out of the total and the balances — and it belongs in this forecast,
-      // which is the one number on the page that is explicitly about what has
-      // *not* happened yet.
-      await quickAdd(page, "Travel", "Boat charter");
-      const draft = expenseCard(page, "Boat charter");
-      await draft.getByTestId("expense-estimate").click();
-      await draft.getByLabel("Estimate for Boat charter").fill("60.00");
-      await draft.getByLabel("Estimate for Boat charter").press("Enter");
+        await quickAdd(page, "Food", "Dinner 40.00");
+        const perHead = page.getByTestId("per-head-estimate");
+        await expect(perHead).toContainText("20.00");
+        await expect(perHead).toContainText("2 people");
 
-      await expect(perHead).toContainText("100.00");
-      // And the estimate has still not become money.
-      await expect(page.getByTestId("budget-total")).toContainText("40.00");
+        // An estimate on an unpriced draft is money nobody has spent, so it
+        // stays out of the total and the balances — and it belongs in this
+        // forecast, which is the one number on the page that is explicitly
+        // about what has *not* happened yet.
+        await quickAdd(page, "Travel", "Boat charter");
+        const draft = expenseCard(page, "Boat charter");
+        await openRow(page, "Boat charter");
+        await draft.getByTestId("expense-estimate").click();
+        await draft.getByLabel("Estimate for Boat charter").fill("60.00");
+        await draft.getByLabel("Estimate for Boat charter").press("Enter");
 
-      // With a target set, the forecast divides the target instead. That is the
-      // number the group is actually asked to bring, and it says which it is —
-      // the stat this replaces was removed for reading as somebody's share.
-      await page.getByRole("button", { name: "Set a budget" }).click();
-      await page.getByLabel(/^Budget for the trip/).fill("500");
-      await page.getByRole("button", { name: "Save" }).click();
+        await expect(perHead).toContainText("50.00");
+        // And the estimate has still not become money.
+        await expect(page.getByTestId("budget-total")).toContainText("40.00");
 
-      await expect(perHead).toContainText("500.00");
-      await expect(perHead).toContainText("the budget over 1 person");
+        // With a target set, the forecast divides the target instead. That is
+        // the number the group is actually asked to bring, and it says which it
+        // is — the stat this replaces was removed for reading as somebody's
+        // share.
+        await page.getByRole("button", { name: "Set a budget" }).click();
+        await page.getByLabel(/^Budget for the trip/).fill("500");
+        await page.getByRole("button", { name: "Save" }).click();
+
+        await expect(perHead).toContainText("250.00");
+        await expect(perHead).toContainText("the budget over 2 people");
+      } finally {
+        await guest.context.close();
+      }
     } finally {
       await deleteTrip(page, trip.id, trip.name);
     }
@@ -1062,7 +1234,7 @@ test.describe("budget", () => {
         description: "Guesthouse",
         amount: "80.00",
       });
-      await expect(page.locator(SETTLEMENT_ROW)).toHaveCount(0);
+      await expect(page.locator(OUTSTANDING_ROW)).toHaveCount(0);
 
       await page.getByTestId("close-book").click();
       await page.getByRole("button", { name: "Close it" }).click();

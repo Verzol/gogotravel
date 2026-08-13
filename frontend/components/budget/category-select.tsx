@@ -95,7 +95,9 @@ export function CategorySelect({
         aria-label={`Category for ${description}`}
         data-testid="expense-category"
         className={cn(
-          "w-auto min-w-0 max-w-[6.5rem] border-transparent px-2 font-medium",
+          // Wide enough for "Uncategorised", which is the longest name the
+          // starter set can hold and was clipping to "Uncateg…".
+          "w-auto min-w-0 max-w-[9rem] border-transparent px-2 font-medium",
           "data-disabled:opacity-60",
           categorySwatch(current),
         )}

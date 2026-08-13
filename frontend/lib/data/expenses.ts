@@ -1,7 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { UNCATEGORISED, categoryKey } from "@/lib/budget/categories";
 import { inLedger } from "@/lib/budget/ledger";
-import { describeCause } from "@/lib/forms";
+import { logCause } from "@/lib/forms";
 import { FUND_ID, calculateSettlements, type Settlement } from "@/lib/settlement";
 import type {
   ExpenseWithShares,
@@ -36,7 +36,7 @@ export async function listExpenses(
     .order("spent_on", { ascending: false, nullsFirst: false })
     .order("created_at", { ascending: false });
 
-  if (error) console.error("[data:listExpenses]", describeCause(error));
+  if (error) logCause("listExpenses", error);
 
   // `select("*")` returns whatever columns the database actually has, so on one
   // that has not had 20260808090000 applied these three are *absent* —
@@ -71,7 +71,7 @@ export async function listFundContributions(
     .order("paid_on", { ascending: false, nullsFirst: false })
     .order("created_at", { ascending: false });
 
-  if (error) console.error("[data:listFundContributions]", describeCause(error));
+  if (error) logCause("listFundContributions", error);
 
   return (data ?? []) as unknown as FundContribution[];
 }
@@ -96,13 +96,19 @@ export async function listSettlements(
     .order("settled_on", { ascending: false, nullsFirst: false })
     .order("created_at", { ascending: false });
 
-  if (error) console.error("[data:listSettlements]", describeCause(error));
+  if (error) logCause("listSettlements", error);
 
   return (data ?? []) as unknown as RecordedSettlement[];
 }
 
 /**
  * Where each of these people wants their money sent.
+ *
+ * **PARKED 2026-08-13 — no caller.** It was the budget page's last round trip
+ * and the entire reason the settling-up panel streamed behind a Suspense
+ * boundary; both went when the bank surface came off the screen. Kept because
+ * the table and its policy are untouched and this is the read half of them.
+ * See components/budget/payment-details-field.tsx.
  *
  * RLS on payment_details answers "do we share a trip", so this cannot return a
  * row for a stranger even if a wrong id were passed in — the filter below is
@@ -119,7 +125,7 @@ export async function listPaymentDetails(
     .select("*")
     .in("user_id", userIds);
 
-  if (error) console.error("[data:listPaymentDetails]", describeCause(error));
+  if (error) logCause("listPaymentDetails", error);
 
   return new Map((data ?? []).map((row) => [row.user_id, row as PaymentDetails]));
 }
@@ -382,7 +388,7 @@ export async function getTripBudget(
     // expenses above is still true and still worth showing, so the page
     // degrades to "no settlement" rather than a crash — and the reason lands in
     // the log where somebody can find it.
-    console.error("[data:getTripBudget:settlements]", describeCause(cause));
+    logCause("getTripBudget:settlements", cause);
   }
 
   const totalCents = expenses.reduce((total, e) => total + (e.amount_cents ?? 0), 0);

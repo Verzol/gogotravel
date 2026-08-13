@@ -1,8 +1,9 @@
 "use client";
 
-import Link, { useLinkStatus } from "next/link";
+import { useState, type MouseEvent } from "react";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarRange, House, Loader2, Map, Wallet, type LucideIcon } from "lucide-react";
+import { CalendarRange, House, Map, Wallet } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
@@ -32,37 +33,6 @@ const TABS = [
   { key: "budget", label: "Budget", icon: Wallet, soon: false },
 ] as const;
 
-/**
- * The tab's icon, or a spinner while that tab is the one being navigated to.
- *
- * **`useLinkStatus` only works from inside the `<Link>`**, which is why this is
- * a component and not a flag on the parent — the hook reads the status of the
- * nearest enclosing link, so there is nothing to subscribe to further up.
- *
- * The point is the gap it fills. Against a database ~250ms away the trip
- * segments take the better part of a second to answer, and until the first byte
- * arrives Next has nothing to paint: the old page stays on screen, unchanged,
- * and the tap reads as having missed. This appears on the *thing that was
- * pressed* within a frame, which is the acknowledgement the skeletons cannot
- * give — they only show up once the response has started.
- *
- * Swapping the glyph rather than adding one keeps the tab exactly its own width,
- * so the bar does not shuffle mid-navigation. Both are `size-4`/`size-5` from
- * the caller for the same reason.
- */
-function TabIcon({ icon: Icon, className }: { icon: LucideIcon; className: string }) {
-  const { pending } = useLinkStatus();
-
-  if (!pending) return <Icon className={className} aria-hidden />;
-
-  return (
-    <>
-      <Loader2 className={cn(className, "animate-spin")} aria-hidden />
-      <span className="sr-only">Loading</span>
-    </>
-  );
-}
-
 export function TripNav({ tripId }: { tripId: string }) {
   const pathname = usePathname();
   const root = `/trips/${tripId}`;
@@ -73,6 +43,50 @@ export function TripNav({ tripId }: { tripId: string }) {
     TABS.filter((t) => (t.key ? pathname.startsWith(`${root}/${t.key}`) : pathname === root))
       .sort((a, b) => b.key.length - a.key.length)[0] ?? null;
 
+  /**
+   * The tab being navigated to, painted as active before its page answers.
+   *
+   * This replaces a spinner that swapped the pressed tab's glyph (via
+   * `useLinkStatus`), and it solves the same problem: against a database a few
+   * hundred milliseconds away Next has nothing to paint until the first byte
+   * arrives, so the old page sits there unchanged and the tap reads as having
+   * missed. Moving the underline is the cheaper acknowledgement — it says
+   * *where you are going* rather than *something is happening*, and it costs no
+   * animation and no change to the tab's width.
+   *
+   * It is optimistic and therefore has to be walked back, which is what the
+   * `seen` pathname is for: any change of route — the navigation landing, the
+   * back button, a link somewhere else on the page — drops the guess and hands
+   * the underline back to `current`. This is React's adjust-state-during-render
+   * idiom rather than an effect, because an effect that calls setState paints
+   * the stale tab for a frame first. Deriving it instead (comparing the click's
+   * pathname to the live one) cannot work: going Overview → Timeline → back
+   * leaves those two comparisons identical to a click still in flight.
+   *
+   * Modified clicks are left alone because they open a new tab and this one is
+   * not going anywhere.
+   *
+   * `aria-current` stays bound to the *real* pathname on purpose. It means
+   * "this is the current page", and until the response commits it is not — a
+   * screen reader announcing the destination early would be a lie where the
+   * underline is a promise.
+   */
+  const [going, setGoing] = useState<string | null>(null);
+  const [seen, setSeen] = useState(pathname);
+  if (seen !== pathname) {
+    setSeen(pathname);
+    setGoing(null);
+  }
+
+  const shown = (seen === pathname ? going : null) ?? current?.key ?? null;
+
+  function go(key: string) {
+    return (event: MouseEvent<HTMLAnchorElement>) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      setGoing(key);
+    };
+  }
+
   return (
     <>
       {/* Desktop: inline under the trip header. */}
@@ -82,12 +96,13 @@ export function TripNav({ tripId }: { tripId: string }) {
       >
         <div className="mx-auto flex w-full max-w-5xl gap-1 px-4">
           {TABS.map(({ key, label, icon: Icon, soon }) => {
-            const active = current?.key === key;
+            const active = shown === key;
             return (
               <Link
                 key={key}
                 href={key ? `${root}/${key}` : root}
-                aria-current={active ? "page" : undefined}
+                onClick={go(key)}
+                aria-current={current?.key === key ? "page" : undefined}
                 className={cn(
                   "-mb-px flex items-center gap-2 border-b-2 px-3 py-2.5 text-sm font-medium transition-colors",
                   active
@@ -95,7 +110,7 @@ export function TripNav({ tripId }: { tripId: string }) {
                     : "border-transparent text-muted-foreground hover:text-foreground",
                 )}
               >
-                <TabIcon icon={Icon} className="size-4" />
+                <Icon className="size-4" aria-hidden />
                 {label}
                 {soon && (
                   <span className="rounded-full bg-muted px-1.5 py-0.5 text-[0.625rem] font-medium text-muted-foreground">
@@ -115,19 +130,20 @@ export function TripNav({ tripId }: { tripId: string }) {
       >
         <div className="grid grid-cols-4">
           {TABS.map(({ key, label, icon: Icon, soon }) => {
-            const active = current?.key === key;
+            const active = shown === key;
             return (
               <Link
                 key={key}
                 href={key ? `${root}/${key}` : root}
-                aria-current={active ? "page" : undefined}
+                onClick={go(key)}
+                aria-current={current?.key === key ? "page" : undefined}
                 className={cn(
                   "flex flex-col items-center gap-1 py-2.5 text-[0.6875rem] font-medium transition-colors",
                   active ? "text-primary" : "text-muted-foreground",
                   soon && !active && "opacity-60",
                 )}
               >
-                <TabIcon icon={Icon} className="size-5" />
+                <Icon className="size-5" aria-hidden />
                 {label}
               </Link>
             );

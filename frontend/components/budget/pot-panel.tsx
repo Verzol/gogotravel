@@ -12,7 +12,6 @@ import { FundLedger, FundSummary } from "@/components/budget/fund-panel";
 import { PANEL, PanelHead } from "@/components/budget/panel-head";
 import type { FundContribution, MemberWithProfile } from "@/lib/data/types";
 import type { FundState } from "@/lib/data/expenses";
-import { pluralize } from "@/lib/format";
 
 /**
  * The pot: one panel for one pile of money.
@@ -90,15 +89,18 @@ export function PotPanel({
         onToggle={(event) => setOpen(event.currentTarget.open)}
       >
         <summary className="cursor-pointer text-xs text-muted-foreground marker:content-[''] hover:text-foreground">
-          {hasTarget
+          {/* Four alternative strings for one triangle, now three. The one that
+              went was `pluralize(contributions.length, "top-up")` — a count
+              used as the label for a disclosure, on a panel whose hero number
+              is already the sum of exactly those top-ups. The other two are
+              not interchangeable with it: "Add to the pot" is an invitation,
+              and with the book closed there is no box behind this to accept
+              it, so that invitation would be a dead end. */}
+          {hasTarget || contributions.length > 0
             ? "Who has chipped in"
-            : contributions.length > 0
-              ? pluralize(contributions.length, "top-up")
-              : // With the book closed there is no box behind this to add
-                // anything with, so the invitation would be a dead end.
-                closed
-                ? "Nothing in the pot"
-                : "Add to the pot"}
+            : closed
+              ? "Nothing in the pot"
+              : "Add to the pot"}
           <span
             aria-hidden
             className="ml-1.5 inline-block transition-transform group-open:rotate-90"
@@ -132,6 +134,12 @@ export function PotPanel({
             <DepositField
               tripId={tripId}
               depositPerHeadCents={depositPerHeadCents}
+              // The same rule the roster uses: anyone who said they are not
+              // coming is not asked, and undecided still counts, because not
+              // having answered is not the same as being out.
+              askedCount={
+                members.filter((member) => member.attendance !== "no").length
+              }
               currency={currency}
               open={editingDeposit}
               onOpen={setEditingDeposit}

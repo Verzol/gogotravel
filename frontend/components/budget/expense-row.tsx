@@ -3,13 +3,7 @@
 import { useState, useTransition } from "react";
 import { useDraggable } from "@dnd-kit/core";
 import { CSS } from "@dnd-kit/utilities";
-import {
-  GripVertical,
-  MapPin,
-  MoreHorizontal,
-  StickyNote,
-  Trash2,
-} from "lucide-react";
+import { ChevronDown, GripVertical, MapPin, StickyNote, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import {
@@ -31,8 +25,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CategorySelect } from "@/components/budget/category-select";
+import { PeopleLine, SharedBy } from "@/components/budget/expense-people";
 import { ExpenseDialog } from "@/components/budget/expense-dialog";
-import { AmountCell, RateCells } from "@/components/budget/line-cells";
+import { AmountCell, Operator, RateCells } from "@/components/budget/line-cells";
 import { UNCATEGORISED, categoryKey } from "@/lib/budget/categories";
 import { PayingSideSelect } from "@/components/budget/paying-side-select";
 import { inLedger } from "@/lib/budget/ledger";
@@ -43,63 +38,57 @@ import { idleState } from "@/lib/forms";
 import { cn } from "@/lib/utils";
 
 /**
- * Controls that are there but not in the way.
+ * One expense, as a spreadsheet line that opens into its own editing surface.
  *
- * The pencil, the bin, an unset estimate, an unset rate and an empty note are
- * affordances rather than facts, and they earn their place only once somebody
- * is looking at that card. Printing "note" on all twelve was twelve invitations
- * to a job nobody had asked for.
+ * **The row is the sum and nothing else (2026-08-11).** It was two always-on
+ * lines — a description with a total, and under it a meta line carrying the
+ * paying side, the split, the share of its category, the outing, the note, the
+ * rate and the category picker, up to seven clauses strung on middle dots. Each
+ * had an argument for being there and the sum of those arguments was a wall of
+ * grey 13px text under every row, with the two numbers anybody had come to read
+ * buried in it.
  *
- * The rate is no longer one of them. It hid behind a hover as a `× rate` link
- * and was the single hardest thing on the page to find; the three numeric cells
- * are always on now (see LineCells), because a column of numbers you cannot see
- * is not a column.
+ * What a line of a trip budget is: **what it was, how many, at what price, what
+ * that came to.** Those four are the line, they are on it always, and three of
+ * the four are editable where they sit. Everything else — who paid once
+ * somebody has said, the split, the note, the outing, the category — is *about*
+ * the line rather than the line, and lives one click away behind the chevron.
  *
- * **`opacity-0`, never `hidden`, on the pointer path.** Playwright decides
- * visibility from the bounding box and `display`/`visibility`, so an element at
- * zero opacity is still visible *and still actionable* to it — suite K drives
- * `expense-estimate` and `expense-note` and the Edit/Delete
- * buttons without any hover choreography. `hidden` would fail those outright,
- * and `pointer-events-none` would fail actionability even at full opacity.
- * Below `lg` there is no hover to reveal anything with, so there it is a real
- * `hidden` behind the card's own toggle.
- */
-const REVEAL =
-  "max-lg:hidden lg:opacity-0 lg:transition-opacity lg:group-hover:opacity-100 lg:group-focus-within:opacity-100";
-
-/**
- * One expense, as a card on the board that is also its own editing surface.
+ * **The pencil and the bin came back out on 2026-08-12**, and the rule they
+ * break was the wrong rule. They are genuinely *about* the line rather than
+ * part of it, but they are also the two things anybody wants to do to a row
+ * that is wrong — so putting them behind the disclosure meant opening a row to
+ * go looking for a control you had already decided to use. Everything else in
+ * the detail is something you *read*; these two are something you *do*. They
+ * sit at 24px between the sum and the chevron, visible at every width and on
+ * touch, which is what tells them apart from the hover reveal this card used to
+ * have.
  *
- * A card arrives from quick-add with two blanks in it — no amount, nobody on
- * the paying side — and both are filled in here, in place, without opening
- * anything. The dialog still exists for uneven splits and dates; nothing
- * routine needs it.
+ * **The dotted leader is not decoration.** The description is left-aligned and
+ * the three cells are pinned right so they line up down a whole band, which
+ * leaves a stretch of nothing between them on the short descriptions that are
+ * most of a real sheet. The rule is what carries the eye across it, the way a
+ * menu or a paper ledger does, and it costs nothing: it *is* the slack, so the
+ * description shrinks rather than stretching to fill.
  *
- * **Two lines, and the second one is quiet.** It was four — description, meta,
- * a rate strip, and a row holding two pickers — and three of them were mostly
- * air: `rate × 1 = ₫2,000,000` spanned the whole card for three short numbers,
- * and the category picker underneath repeated the heading of the band the card
- * was already sitting in. A card is now *what it was for* and *what it cost* on
- * one line, and everything that qualifies that on the next.
+ * **What still overrides that, and only this**: a row nobody has put a paying
+ * side on keeps its picker on the front line, in amber, because the whole board
+ * gets scanned for exactly that colour and a decision hidden behind a
+ * disclosure is a decision nobody makes. Answer it and it folds away with the
+ * rest — an answered payer is a fact, and facts go in the detail.
  *
- * **What earns a place on line two**: the paying side (the one control here
- * that can be unanswered, and the thing the board gets scanned for), the split
- * and your share, the fraction of its category, the outing, the note. What is
- * revealed rather than pinned: the rate while it is unset, the category picker,
- * the pencil and the bin.
- *
- * Do not put a fifth register in here. Three is the page's limit — hero, body,
- * fine — and the card uses all three already.
- *
- * **Each fact appears once.** The meta line used to open with "From the fund"
- * while the picker below it said "The fund". The picker *is* the payer; the
- * prose says only what no control already says.
+ * **The detail stays mounted while it is shut**, as a `hidden` class rather
+ * than an unmounted branch. Playwright reads `textContent` through
+ * `display: none`, so suite K's split assertions keep working untouched; only
+ * the specs that *click* something in there open the row first. What it must
+ * not be is the old `opacity-0` hover reveal — that is what made these cards
+ * read as having hidden depth on a mouse and no depth at all on a phone.
  *
  * **The grip is the only thing that starts a drag.** Not an activation
- * distance on the whole card: this card holds two pickers, an inline amount
- * field and three chips that turn into forms, and a card-wide drag would fight
- * every one of them — worst on touch, where it would also fight the page
- * scroll. A handle costs one glyph and removes the entire class of problem.
+ * distance on the whole card: this card holds three number cells and a
+ * disclosure, and a card-wide drag would fight every one of them — worst on
+ * touch, where it would also fight the page scroll. A handle costs one glyph
+ * and removes the entire class of problem.
  */
 export function ExpenseRow({
   tripId,
@@ -131,41 +120,22 @@ export function ExpenseRow({
   const [pending, startTransition] = useTransition();
   const [confirming, setConfirming] = useState(false);
   const [editing, setEditing] = useState(false);
-  // Touch has no hover. The toggle below `lg` is the only way in, and once it
-  // is on it stays on for that card — a menu that closed itself after one edit
-  // would make the second edit cost the same two taps as the first.
-  const [revealed, setRevealed] = useState(false);
+  // One disclosure, one behaviour, every width. It was a hover reveal above
+  // `lg` and a separate toggle below it, which is two affordances for one job
+  // and neither of them discoverable.
+  const [open, setOpen] = useState(false);
 
   const settled = inLedger(expense);
   const priced = expense.amount_cents !== null;
   const paidBy =
     expense.paid_from === "fund" ? FUND_ID : (expense.payer_id ?? "");
+  /** Nobody is on the paying side yet — the one thing that stays on the front. */
+  const needsPayer = paidBy === "";
 
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: expense.id,
     disabled: !canManage,
   });
-
-  /**
-   * What the split is, and what it costs *you*.
-   *
-   * "5 ways" was ambiguous in the one way that matters: it did not say whether
-   * five was everybody. A person checking they had not been billed for a dinner
-   * they skipped had to open the expense to find out, which is the single most
-   * cited complaint about this class of app. "3 of 5" cannot be misread, and
-   * the viewer's own share answers the question they actually came with.
-   *
-   * The sentence is itself the way in to changing it. It used to be followed by
-   * a separate "change" link, which made the meta line long enough to wrap — one
-   * job, one element. Its accessible name deliberately avoids the word "split":
-   * an unqualified `getByLabel("Split")` would otherwise match it as well as the
-   * dialog's own control, the same trap the fund panel's "Amount" sets for
-   * `addExpense` in tests/support/fixtures.ts.
-   */
-  const yourShare = expense.shares.find((share) => share.user_id === viewerId);
-  const splitText = `Split ${expense.shares.length} of ${members.length}${
-    yourShare ? ` · you ${formatCents(yourShare.amount_cents, currency)}` : " · not you"
-  }`;
 
   const activityTitle = expense.activity_id
     ? activities.find((activity) => activity.id === expense.activity_id)?.title
@@ -196,6 +166,30 @@ export function ExpenseRow({
         categoryKey(section) === categoryKey(expense.category ?? UNCATEGORISED),
     ) ?? UNCATEGORISED;
 
+  /**
+   * The whole line opens the row, not just the chevron.
+   *
+   * A 16px glyph at the far right of a 50px line is a small target for the most
+   * common thing anybody does to a row, and the card beside it looks pressable
+   * and is not — which reads as a press that missed.
+   *
+   * **Everything on the line that does its own job with a click is exempt**, and
+   * `closest` rather than a target equality test because these are composite
+   * controls: a click on a Select's chevron lands on an `<svg>` inside the
+   * trigger, and a click on a cell lands on the `<input>` itself. The chevron
+   * button is exempt too, deliberately — it matches `button`, so this handler
+   * stands aside and the button's own `onClick` does the toggle. One press, one
+   * toggle, either way in.
+   *
+   * It sits on the line rather than the whole card so that opening a row and
+   * then reaching into its detail cannot shut the thing you are reaching into.
+   */
+  function toggleFromLine(event: React.MouseEvent<HTMLDivElement>) {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("input, button, a, label, [role='combobox'], form")) return;
+    setOpen((current) => !current);
+  }
+
   function remove() {
     const formData = new FormData();
     formData.set("tripId", tripId);
@@ -215,7 +209,9 @@ export function ExpenseRow({
       data-testid="expense-row"
       data-draft={settled ? undefined : "true"}
       className={cn(
-        "group relative grid gap-0.5 rounded-lg border border-border bg-card px-3 py-2",
+        // The border lifts on hover because the whole line is now the toggle,
+        // and a target that large has to look like one before it is pressed.
+        "group relative grid gap-0.5 rounded-lg border border-border bg-card px-2 py-2 transition-colors hover:border-input sm:px-3",
         // The original stays in place and goes quiet while the DragOverlay
         // carries the copy under the cursor. Removing it instead would collapse
         // the column mid-drag and move every drop target under the pointer.
@@ -233,7 +229,22 @@ export function ExpenseRow({
         />
       )}
 
-      <div className="flex items-start gap-1">
+      {/* **The line itself: what, how many, at what price, what that came to.**
+          Nothing else is on it, and the three numbers are the three cells — the
+          thing a group trip budget was a spreadsheet for, kept editable in
+          place. The rate no longer hides while it is unset: a blank cell with a
+          placeholder is how somebody finds out they may type there, and hiding
+          it made the two numbers most worth entering the two hardest to reach. */}
+      {/* `flex-wrap`, and the numbers travel together. The cells are fixed
+          widths so they line up down a band, which gives the line a floor of
+          roughly 480px — wider than a phone. Below that the whole numeric
+          cluster drops to a second row instead of the card growing a horizontal
+          scrollbar; above it there is slack and nothing wraps, so this is one
+          DOM at every width rather than a second mobile rendering. */}
+      <div
+        onClick={toggleFromLine}
+        className="flex cursor-pointer flex-wrap items-center gap-x-1.5 gap-y-1 md:flex-nowrap"
+      >
         {canManage && (
           <button
             type="button"
@@ -250,218 +261,54 @@ export function ExpenseRow({
           </button>
         )}
 
-        <p className="min-w-0 flex-1 truncate text-base font-medium">
+        {/* **A fixed column, not an elastic one (2026-08-12).** It was
+            `flex-1`, so the description grew to fill and the numbers were
+            pushed to the far edge — which lines the totals up down a band, and
+            leaves a stretch of nothing in the middle of every short row. A
+            dotted leader was tried across that gap and read as fussy.
+
+            The column answers it instead: 18rem of basis that shrinks to
+            whatever is left, so the cells start at the same x on every card in
+            a band whatever the description says, and the slack collects at the
+            *right* end where the row's tools float. Space around a control
+            reads as room; space in the middle of a sentence reads as a hole.
+
+            **The line is `flex-nowrap` from `md` up and wrapping below it**,
+            which is the pair that makes both halves work: on a desktop the
+            description shrinks and truncates so the row stays one line, and on
+            a phone the numbers drop to a second line instead of the card
+            growing past the viewport. The cluster is `md:shrink-0` for the same
+            reason — it must hold its width where the description can give, and
+            give where the description cannot. */}
+        <p
+          // The full text on hover, since the column truncates by design.
+          title={expense.description}
+          className="min-w-0 shrink basis-72 truncate text-base font-medium text-foreground"
+        >
           {expense.description}
         </p>
 
-        {/* The total sits at the end of the description line, where it lines up
-            with the band's own total above it and with every other row's. It
-            used to have a line of its own carrying `rate × 1 =` across the whole
-            card for three short numbers. */}
-        <AmountCell
-          tripId={tripId}
-          expenseId={expense.id}
-          description={expense.description}
-          amountCents={expense.amount_cents}
-          currency={currency}
-          disabled={!canManage}
-        />
-
-        {canManage && !revealed && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => setRevealed(true)}
-            aria-label={`Edit or delete ${expense.description}`}
-            // Hover does the same job above `lg`, so this is the touch path only.
-            className="-mr-1 shrink-0 text-muted-foreground lg:hidden"
-          >
-            <MoreHorizontal className="size-4" aria-hidden />
-          </Button>
-        )}
-
-        {canManage && (
-          <span
-            className={cn("-mr-1 flex shrink-0 items-center", !revealed && REVEAL)}
-          >
-            {/* One dialog per card, two ways in: this pencil and the split
-                sentence, which drives the same open state. */}
-            <ExpenseDialog
-              tripId={tripId}
-              members={members}
-              activities={activities}
-              currency={currency}
-              viewerId={viewerId}
-              expense={expense}
-              open={editing}
-              onOpenChange={setEditing}
-            />
-
-            <AlertDialog open={confirming} onOpenChange={setConfirming}>
-              <AlertDialogTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    disabled={pending}
-                    aria-label={`Delete ${expense.description}`}
-                    className="text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
-                  />
-                }
-              >
-                <Trash2 className="size-4" aria-hidden />
-              </AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>
-                    Delete &ldquo;{expense.description}&rdquo;?
-                  </AlertDialogTitle>
-                  <AlertDialogDescription>
-                    It comes off everyone&rsquo;s balance, not just yours, and
-                    there is no undo.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Keep it</AlertDialogCancel>
-                  <AlertDialogAction
-                    disabled={pending}
-                    className="bg-destructive text-white hover:bg-destructive/90"
-                    onClick={remove}
-                  >
-                    Delete
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          </span>
-        )}
-      </div>
-
-      {/* Everything that qualifies the description, in one line. No date among
-          it: the board is cut by category now, and a date nobody chose to see
-          is the thing this screen dropped on purpose.
-
-          The paying side leads it. That is the one control here that can be
-          unanswered, and the whole board gets scanned for its amber — so it
-          goes where a scan starts, not at the end of a row of chrome.
-
-          `min-h` because the line can legitimately be empty: a draft with no
-          estimate and nothing revealed has nothing to put here, and without a
-          reserved height those cards would be shorter than the priced ones.
-
-          A `div` and not a `p`: the note and the estimate both turn into a
-          `<form>` when clicked, and a form inside a paragraph is invalid HTML —
-          the parser closes the `p` at the form and React logs a nesting warning
-          that TC-F10's console check would fail on. */}
-      <div className="flex min-h-[1.5rem] flex-wrap items-center gap-x-1.5 text-[0.8125rem] text-muted-foreground">
-        <PayingSideSelect
-          tripId={tripId}
-          expenseId={expense.id}
-          description={expense.description}
-          value={paidBy}
-          members={members}
-          disabled={!canManage}
-        />
-
-        {/* On a draft this is the only number the card has, so it leads. On a
-            priced card it is not shown at all: the estimate has done its job,
-            and `plannedCents` stops counting it for the same reason. */}
-        {!priced && (
-          <EstimateChip
-            tripId={tripId}
-            expenseId={expense.id}
-            description={expense.description}
-            estimatedCents={expense.estimated_cents}
-            currency={currency}
-            disabled={!canManage}
-            className={cn(expense.estimated_cents === null && !revealed && REVEAL)}
-          />
-        )}
-
-        {settled &&
-          (canManage ? (
-            <button
-              type="button"
-              onClick={() => setEditing(true)}
-              data-testid="expense-split"
-              aria-label={`Change how ${expense.description} is shared`}
-              className="cursor-pointer truncate rounded underline decoration-dotted underline-offset-2 hover:text-foreground"
-            >
-              {splitText}
-            </button>
-          ) : (
-            <span data-testid="expense-split" className="truncate">
-              {splitText}
-            </span>
-          ))}
-
-        {/* **What this one cost as a fraction of its category**, which is the
-            one fact on this card you cannot work out by reading the card.
-            Everything else here is either printed elsewhere or arithmetic on
-            two numbers already in front of you; this needs the whole band.
-
-            Hidden when it would say 100%: the only row in a category is the
-            category, and saying so is a sentence that carries nothing. */}
-        {share !== null && (
-          <>
-            <Dot />
-            <span data-testid="expense-share" className="tabular shrink-0">
-              {share}% of {categoryName}
-            </span>
-          </>
-        )}
-
-        {/* The Activity is the join point the whole data model turns on (see
-            CLAUDE.md), and until the plan table nothing on screen showed it. */}
-        {activityTitle && (
-          <>
-            <Dot />
-            <span
-              data-testid="expense-activity"
-              className="flex min-w-0 items-center gap-1"
-            >
-              <MapPin className="size-3 shrink-0" aria-hidden />
-              <span className="truncate">{activityTitle}</span>
-            </span>
-          </>
-        )}
-
-        {/* The separator hides with the chip it separates. Left outside, a
-            stray "·" sat at the end of the meta line on every card whose note
-            was empty — punctuation pointing at nothing. */}
-        {(expense.note || canManage) && (
-          <span
-            className={cn(
-              "flex min-w-0 items-center gap-x-1.5",
-              !expense.note && !revealed && REVEAL,
+        {/* The numbers and the controls. Two groups rather than one row of
+            eight children, and the grouping is what makes the wrapping safe:
+            the equation never breaks across lines, and on a narrow phone the
+            controls drop below it instead of the card growing a scrollbar. */}
+        <div className="flex min-w-0 flex-auto flex-wrap items-center gap-1 sm:gap-1.5 md:shrink-0">
+          <span className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+            {/* The one clause that outranks the tidying: an unanswered paying
+                side is a decision, the board is scanned for its amber, and a
+                decision behind a disclosure is a decision nobody makes. Once it
+                is answered it is a fact and folds into the detail. */}
+            {needsPayer && (
+              <PayingSideSelect
+                tripId={tripId}
+                expenseId={expense.id}
+                description={expense.description}
+                value={paidBy}
+                members={members}
+                disabled={!canManage}
+              />
             )}
-          >
-            <Dot />
-            <NoteChip
-              tripId={tripId}
-              expenseId={expense.id}
-              description={expense.description}
-              note={expense.note}
-              disabled={!canManage}
-            />
-          </span>
-        )}
 
-        {/* The working, and the way to refile — both at the quiet end of the
-            quiet line.
-
-            **The category picker is revealed rather than pinned, because the
-            band it sits in already says "Food".** It is no longer information;
-            it is one of two ways to *change* the category, and the other is a
-            drag. Keeping it is what makes that change reachable by keyboard and
-            on a phone, where dragging between two distant bands is miserable.
-
-            The rate is revealed only while it is unset. Once there is a price
-            behind a total, it is a fact about the row and facts do not hide. */}
-        {canManage && (
-          <span className="ml-auto flex shrink-0 items-center gap-1.5">
             <RateCells
               tripId={tripId}
               expenseId={expense.id}
@@ -471,35 +318,265 @@ export function ExpenseRow({
               amountCents={expense.amount_cents}
               currency={currency}
               disabled={!canManage}
-              className={cn(expense.unit_cents === null && !revealed && REVEAL)}
             />
 
-            <span className={cn(!revealed && REVEAL)}>
-              <CategorySelect
-                description={expense.description}
-                value={expense.category}
-                sections={sections}
-                disabled={!canManage}
-                onChange={(category) => onCategoryChanged(expense.id, category)}
-              />
-            </span>
+            {/* Always, now that the total is read-only. The line is an equation
+                and the `=` is what says so — it is what explains why the number
+                on the right cannot be typed into and the one on the left can. */}
+            <Operator>=</Operator>
+
+            <AmountCell
+              description={expense.description}
+              amountCents={expense.amount_cents}
+              currency={currency}
+            />
           </span>
-        )}
+
+          <span className="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
+            {/* **Edit and delete are on the line (2026-08-12), not behind the
+                disclosure.** They were in the detail on the argument that they
+                are *about* the line rather than the line — true, and beside the
+                point: the two things anybody wants to do to a row that is wrong
+                were the two that could not be seen without opening it first, so
+                finding the bin meant opening a row to look for a control you
+                had already decided to use. 24px, muted, between the sum and the
+                chevron. Not the old hover reveal: visible at every width and on
+                touch. */}
+            {canManage && (
+              <>
+                {/* One dialog per card, two ways in: this pencil and the split
+                    sentence in the detail, which drives the same open state. */}
+                <ExpenseDialog
+                  tripId={tripId}
+                  members={members}
+                  activities={activities}
+                  currency={currency}
+                  viewerId={viewerId}
+                  expense={expense}
+                  open={editing}
+                  onOpenChange={setEditing}
+                />
+
+                <AlertDialog open={confirming} onOpenChange={setConfirming}>
+                  <AlertDialogTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        disabled={pending}
+                        aria-label={`Delete ${expense.description}`}
+                        className="text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
+                      />
+                    }
+                  >
+                    <Trash2 className="size-3.5" aria-hidden />
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>
+                        Delete &ldquo;{expense.description}&rdquo;?
+                      </AlertDialogTitle>
+                      <AlertDialogDescription>
+                        It comes off everyone&rsquo;s balance, not just yours,
+                        and there is no undo.
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>Keep it</AlertDialogCancel>
+                      <AlertDialogAction
+                        disabled={pending}
+                        className="bg-destructive text-white hover:bg-destructive/90"
+                        onClick={remove}
+                      >
+                        Delete
+                      </AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
+              </>
+            )}
+
+            {/* The chevron carries the count of what is behind it, so a row
+                with a note reads differently from a row without one before it
+                is opened — otherwise "click to see the note if there is one" is
+                a coin toss. */}
+            <button
+              type="button"
+              onClick={() => setOpen((current) => !current)}
+              aria-expanded={open}
+              data-testid="expense-toggle"
+              aria-label={`Details for ${expense.description}`}
+              className="-mr-1 flex shrink-0 cursor-pointer items-center gap-0.5 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              {expense.note && (
+                <StickyNote className="size-3.5 text-status-maybe" aria-hidden />
+              )}
+              <ChevronDown
+                aria-hidden
+                className={cn("size-4 transition-transform", open && "rotate-180")}
+              />
+            </button>
+          </span>
+        </div>
       </div>
 
+      {/* Everything *about* the line, one click down. No date among it: the
+          board is cut by category now, and a date nobody chose to see is the
+          thing this screen dropped on purpose.
+
+          **`hidden` as a class, not the attribute.** A `flex` utility beats the
+          user-agent's `[hidden] { display: none }` and the panel would never
+          shut. Either way it stays mounted, which is what keeps suite K's
+          `toContainText` assertions on the split working through a closed row.
+
+          A `div` and not a `p`: the note and the estimate both turn into a
+          `<form>` when clicked, and a form inside a paragraph is invalid HTML —
+          the parser closes the `p` at the form and React logs a nesting warning
+          that TC-F10's console check would fail on. */}
+      <div
+        data-testid="expense-detail"
+        className={cn(
+          "mt-1.5 gap-1 border-t border-border pt-1.5 text-[0.8125rem] text-muted-foreground",
+          open ? "grid" : "hidden",
+        )}
+      >
+        {/* **Who paid, and who is carrying it — the two lines the spreadsheet
+            this replaces has never had.** They lead the detail and they are
+            labelled, because everything below them is chrome and these two are
+            the product. It was one wrapped line of dot-separated fragments in
+            which the payer was a grey pill and the split was 13px underlined
+            grey, sandwiched between a category chip and a note — the two facts
+            worth opening a row for, printed as the least of it.
+
+            **Every fact in here is a label at one edge and its answer at the
+            other (2026-08-12), and the two loose chips that used to trail the
+            block are rows like the rest.** The category picker and the share of
+            the band sat on their own wrapped line under the labelled ones, so
+            the detail read as a small table with two orphans stuck to the
+            bottom-left of it. */}
+        {/* Only once the question is answered — while it is not, the picker is
+            on the front line in amber and rendering it here as well would put
+            two controls with one `data-testid` in one row, which is a strict
+            mode violation in every spec that reaches for it. */}
+        {!needsPayer && (
+          <PeopleLine label="Paid by">
+            <PayingSideSelect
+              tripId={tripId}
+              expenseId={expense.id}
+              description={expense.description}
+              value={paidBy}
+              members={members}
+              disabled={!canManage}
+            />
+          </PeopleLine>
+        )}
+
+        {settled && (
+          <SharedBy
+            expense={expense}
+            members={members}
+            currency={currency}
+            viewerId={viewerId}
+            onEdit={canManage ? () => setEditing(true) : undefined}
+          />
+        )}
+
+        {canManage && (
+          <PeopleLine label="Category">
+            <CategorySelect
+              description={expense.description}
+              value={expense.category}
+              sections={sections}
+              disabled={!canManage}
+              onChange={(category) => onCategoryChanged(expense.id, category)}
+            />
+          </PeopleLine>
+        )}
+
+        {/* **What this one cost as a fraction of its category**, which is the
+            one fact on this card you cannot work out by reading the card.
+            Everything else here is either printed elsewhere or arithmetic on
+            two numbers already in front of you; this needs the whole band.
+
+            Absent when it would say 100%: the only row in a category is the
+            category, and saying so is a sentence that carries nothing. */}
+        {share !== null && (
+          <PeopleLine label={`Share of ${categoryName}`}>
+            <span data-testid="expense-share" className="tabular">
+              {share}%
+            </span>
+          </PeopleLine>
+        )}
+
+        {/* The Activity is the join point the whole data model turns on (see
+            CLAUDE.md), and until the plan table nothing on screen showed it. */}
+        {activityTitle && (
+          <PeopleLine label="Outing">
+            <span
+              data-testid="expense-activity"
+              className="flex min-w-0 items-center gap-1"
+            >
+              <MapPin className="size-3 shrink-0" aria-hidden />
+              <span className="truncate">{activityTitle}</span>
+            </span>
+          </PeopleLine>
+        )}
+
+        {/* **The estimate stays, and it is the last row rather than the second
+            (2026-08-12).** It is the only input anywhere for `estimated_cents`,
+            which is the only thing `plannedCents` counts, which is the only
+            thing behind the per-head forecast on the spend meter (F6 AC4, and
+            TC-K21 drives it through this chip) — so removing it would take a
+            feature out, not a decoration. What it was not is a fact worth
+            ranking above who paid: it only exists on a row nobody has priced,
+            and it counts toward nothing the moment somebody does. */}
+        {!priced && (
+          <PeopleLine label="Estimate">
+            <EstimateChip
+              tripId={tripId}
+              expenseId={expense.id}
+              description={expense.description}
+              estimatedCents={expense.estimated_cents}
+              currency={currency}
+              disabled={!canManage}
+            />
+          </PeopleLine>
+        )}
+
+        {/* **A note that exists is a box across the full width; one that does
+            not is a row like any other (2026-08-12).** The two states are not
+            the same object: a sentence somebody wrote — "ăn ít thôi không
+            ngon" — is content and wants the width and as many lines as it
+            takes, while "Add a note" is a control and wants no more room than
+            the other controls. Giving the empty state a box would put a large
+            empty panel under every row on the board, which is the version of
+            this that reads worst. */}
+        {expense.note ? (
+          <NoteChip
+            box
+            tripId={tripId}
+            expenseId={expense.id}
+            description={expense.description}
+            note={expense.note}
+            disabled={!canManage}
+          />
+        ) : (
+          canManage && (
+            <PeopleLine label="Note">
+              <NoteChip
+                tripId={tripId}
+                expenseId={expense.id}
+                description={expense.description}
+                note={null}
+                disabled={!canManage}
+              />
+            </PeopleLine>
+          )
+        )}
+      </div>
     </li>
   );
-}
-
-/**
- * The separator between two clauses of the meta line.
- *
- * `aria-hidden` because it is punctuation: a screen reader announcing "middle
- * dot" between every fact would make the one line worse than the three it
- * replaced.
- */
-function Dot() {
-  return <span aria-hidden>·</span>;
 }
 
 /**
@@ -518,12 +595,15 @@ function NoteChip({
   description,
   note,
   disabled,
+  box,
 }: {
   tripId: string;
   expenseId: string;
   description: string;
   note: string | null;
   disabled?: boolean;
+  /** A note that exists takes the full width and wraps; the invitation does not. */
+  box?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(note ?? "");
@@ -552,7 +632,7 @@ function NoteChip({
 
   if (editing) {
     return (
-      <form onSubmit={submit}>
+      <form onSubmit={submit} className={cn(box && "w-full")}>
         <Input
           autoFocus
           value={value}
@@ -562,7 +642,7 @@ function NoteChip({
           onBlur={() => setEditing(false)}
           placeholder="Note"
           aria-label={`Note for ${description}`}
-          className="h-7 w-32 text-xs"
+          className={cn("h-7 text-xs", box ? "w-full" : "w-32")}
         />
       </form>
     );
@@ -574,10 +654,26 @@ function NoteChip({
       disabled={disabled}
       onClick={() => setEditing(true)}
       data-testid="expense-note"
-      className="flex min-w-0 cursor-pointer items-center gap-1 rounded hover:text-foreground disabled:cursor-default"
+      className={cn(
+        "flex min-w-0 cursor-pointer gap-1.5 rounded hover:text-foreground disabled:cursor-default",
+        box
+          ? // The written note, as content: full width, its own quiet surface,
+            // and wrapping rather than truncating. A sentence cut off at
+            // whatever width was left over showed least of exactly the note
+            // that had most to say.
+            "mt-1 w-full items-start rounded-md bg-muted/40 px-2.5 py-2 text-left text-foreground"
+          : "items-center",
+      )}
     >
-      <StickyNote className="size-3 shrink-0" aria-hidden />
-      <span className="truncate">{note || "note"}</span>
+      <StickyNote
+        className={cn("size-3 shrink-0", box && "mt-0.5 text-muted-foreground")}
+        aria-hidden
+      />
+      {/* An empty one has to invite rather than merely name itself: "Note ·
+          note" was the label twice and an instruction never. */}
+      <span className={cn(box ? "whitespace-pre-wrap" : "truncate", !note && "italic")}>
+        {note || "Add a note"}
+      </span>
     </button>
   );
 }
