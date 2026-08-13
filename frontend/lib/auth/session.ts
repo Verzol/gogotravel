@@ -2,6 +2,7 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
+import { claimsUnusable } from "@/lib/auth/claims";
 import type { Profile } from "@/lib/auth/display";
 
 export type { Profile };
@@ -69,6 +70,12 @@ export const getUser = cache(async (): Promise<SessionUser | null> => {
   // none of them is worth distinguishing to a caller whose next move is a
   // redirect to login either way.
   if (error || !data?.claims?.sub) return null;
+
+  // A token that verifies but is future-dated is not a usable session: it
+  // passes here and PostgREST rejects it with PGRST303, so the page renders
+  // and every query behind it 401s. `proxy.ts` runs the same check, and it has
+  // to — see lib/auth/claims.ts for why one of the two is worse than neither.
+  if (claimsUnusable(data.claims)) return null;
 
   const { sub, email } = data.claims;
   return { id: sub, email: typeof email === "string" ? email : null };
