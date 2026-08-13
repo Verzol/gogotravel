@@ -60,9 +60,25 @@ export function normaliseCategory(raw: string | null | undefined): string | null
 }
 
 /**
- * Every section the board should show, in the order it shows them: the starter
- * set first so its positions never move, then whatever this trip invented, then
- * the uncategorised pile last — it is a to-do, and a to-do belongs at the end.
+ * Every section the board should show, in the order it shows them: the
+ * uncategorised pile first, then the starter set so its positions never move,
+ * then whatever this trip invented.
+ *
+ * **The unfiled pile led to be last, and being right about what it is was not
+ * the same as being right about where it goes (2026-08-11).** It is a to-do,
+ * and a to-do belongs at the end — except that this one is also the *newest*
+ * thing on the page. The entry box sits at the top of the board, so a cost
+ * added without a category was typed at the top and appeared at the very
+ * bottom, usually off screen: the one row somebody was still working on was the
+ * one row they had to go looking for. First, it lands directly under the box
+ * that made it, and filing it is a short drag *downwards* into a named band
+ * rather than a scroll to the bottom and a long drag back up.
+ *
+ * The breakdown in `getTripBudget` still sorts it last, and that is not an
+ * inconsistency: that list is ordered by what each category *came to*, so it is
+ * answering "what is this trip costing us, and on what" — where an unfiled pile
+ * leading the answer would say nothing about the trip. This list is ordered by
+ * where the work is.
  *
  * Deduplicated by categoryKey, keeping the first casing seen, so a trip that
  * already contains both "Drinks" and "drinks" renders one section rather than
@@ -81,9 +97,9 @@ export function categorySections(used: (string | null)[]): string[] {
   }
 
   return [
+    UNCATEGORISED,
     ...STARTER_CATEGORIES,
     ...[...custom.values()].sort((a, b) => a.localeCompare(b)),
-    UNCATEGORISED,
   ];
 }
 

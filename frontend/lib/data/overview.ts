@@ -18,7 +18,7 @@
 import { displayNameOf } from "@/lib/auth/display";
 import { getUser } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
-import { describeCause } from "@/lib/forms";
+import { logCause } from "@/lib/forms";
 import type { Tables } from "@/types/database";
 
 export type PlanProgress = {
@@ -78,9 +78,9 @@ export async function getTripOverview(tripId: string): Promise<TripOverview> {
       .eq("trip_id", tripId),
   ]);
 
-  if (dayError) console.error("[data:getTripOverview:days]", describeCause(dayError));
-  if (actError) console.error("[data:getTripOverview:activities]", describeCause(actError));
-  if (memberError) console.error("[data:getTripOverview:members]", describeCause(memberError));
+  if (dayError) logCause("getTripOverview:days", dayError);
+  if (actError) logCause("getTripOverview:activities", actError);
+  if (memberError) logCause("getTripOverview:members", memberError);
 
   const allDays = days ?? [];
   const allActivities = activities ?? [];

@@ -77,7 +77,9 @@ export function FundSummary({
           {formatCents(fund.remainingCents, currency)}
         </span>
         <span className="text-xs text-muted-foreground">
-          {fund.remainingCents < 0 ? "overdrawn" : "left in the pot"}
+          {/* "left", not "left in the pot": the panel's own heading two lines
+              up says which pot this is. */}
+          {fund.remainingCents < 0 ? "overdrawn" : "left"}
         </span>
       </p>
 
@@ -113,8 +115,8 @@ export function FundSummary({
             {" · "}
             <span className="text-foreground">
               {daysLeft < 1
-                ? "under a day left at this rate"
-                : `~${pluralize(Math.floor(daysLeft), "day")} left at this rate`}
+                ? "under a day at this rate"
+                : `~${pluralize(Math.floor(daysLeft), "day")} at this rate`}
             </span>
           </>
         )}

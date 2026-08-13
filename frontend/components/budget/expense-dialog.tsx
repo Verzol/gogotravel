@@ -233,10 +233,13 @@ export function ExpenseDialog({
       <DialogTrigger
         render={
           editing ? (
+            // 24px to match the bin beside it: both sit on the row's front
+            // line now, where they share the width with three number cells and
+            // a chevron.
             <Button
               type="button"
               variant="ghost"
-              size="icon-sm"
+              size="icon-xs"
               aria-label={`Edit ${expense.description}`}
               className="text-muted-foreground hover:text-foreground"
             />
@@ -255,7 +258,7 @@ export function ExpenseDialog({
         }
       >
         {editing ? (
-          <Pencil className="size-4" aria-hidden />
+          <Pencil className="size-3.5" aria-hidden />
         ) : (
           <>
             <Plus className="size-4" aria-hidden />
@@ -326,7 +329,9 @@ export function ExpenseDialog({
               onValueChange={setPaidBy}
               options={[
                 { value: "", label: "Nobody yet — decide later" },
-                { value: FUND_ID, label: "The fund" },
+                // "The pot" is what every other surface calls it; the two
+                // pickers were the last places saying "fund" out loud.
+                { value: FUND_ID, label: "The pot" },
                 ...members.map((member) => ({
                   value: member.user_id,
                   label: displayNameOf(member.user),

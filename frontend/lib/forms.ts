@@ -48,23 +48,69 @@ export function actionFailed(where: string, cause: unknown): FormState {
  * failure managed to reach the terminal saying nothing at all. Supabase
  * returns two different shapes here: a PostgrestError carrying `code`,
  * `details` and `hint`, or a plain Error when the request never got that far.
+ *
+ * **The result is a string, and that is the second half of the same bug.**
+ * Rebuilding the failure as a plain object fixed the terminal and not the
+ * browser: a `console.error` from a server component is replayed into the dev
+ * overlay through React's Flight serializer, which does not carry an arbitrary
+ * object across intact — so the overlay showed `[data:getTripDays] {}` for a
+ * cause that printed perfectly well in Node. A string crosses unchanged.
  */
-export function describeCause(cause: unknown): unknown {
-  if (typeof cause !== "object" || cause === null) return cause;
+export function describeCause(cause: unknown): string {
+  if (typeof cause !== "object" || cause === null) return String(cause);
 
   const e = cause as Record<string, unknown>;
-  const described: Record<string, unknown> = {
-    message: typeof e.message === "string" ? e.message : String(cause),
-  };
+  const head =
+    typeof e.message === "string" && e.message ? e.message : String(cause);
+  const parts = [head];
 
   for (const key of ["code", "details", "hint", "status", "name"]) {
-    if (e[key] !== undefined && e[key] !== null) described[key] = e[key];
+    const value = e[key];
+    if (value === undefined || value === null || value === "") continue;
+    parts.push(`${key}=${String(value)}`);
   }
-  if (e.cause) described.cause = String(e.cause);
-  if (typeof e.stack === "string") {
-    described.stack = e.stack.split("\n").slice(0, 4).join("\n");
-  }
-  return described;
+  if (e.cause) parts.push(`cause=${String(e.cause)}`);
+
+  const described = parts.join(" · ");
+  return typeof e.stack === "string"
+    ? `${described}\n${e.stack.split("\n").slice(1, 4).join("\n")}`
+    : described;
+}
+
+/**
+ * True when a failure is a cancelled request rather than a defect.
+ *
+ * Next aborts the fetches belonging to a render it has decided to throw away —
+ * a prefetch that lost its race, a tab switched before the previous one
+ * answered, an HMR reload mid-render. postgrest-js turns that into an ordinary
+ * `error` on the response rather than a throw, so every `if (error)` in
+ * lib/data treats it as a defect and puts a red overlay in front of a
+ * navigation that worked. There is nothing to fix and nothing to report: the
+ * caller of that render is already gone.
+ *
+ * Deliberately a substring test over several fields. The abort arrives as a
+ * `DOMException` named AbortError from undici, as `code: 'ABORT_ERR'`, or —
+ * once postgrest-js has flattened it — as a PostgrestError whose `hint` reads
+ * "Request was aborted (timeout or manual cancellation)".
+ */
+export function isAbortCause(cause: unknown): boolean {
+  if (typeof cause !== "object" || cause === null) return false;
+
+  const e = cause as Record<string, unknown>;
+  return [e.name, e.code, e.message, e.hint].some(
+    (value) => typeof value === "string" && /abort/i.test(value),
+  );
+}
+
+/**
+ * The read-side counterpart to `actionFailed`: report a query that failed,
+ * unless it failed because nobody is waiting for it any more.
+ *
+ * `where` is the function name, so a log line points at a specific query.
+ */
+export function logCause(where: string, cause: unknown): void {
+  if (isAbortCause(cause)) return;
+  console.error(`[data:${where}]`, describeCause(cause));
 }
 
 /** Turn a Zod failure into per-field messages for the form. */

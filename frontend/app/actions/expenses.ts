@@ -474,9 +474,24 @@ const quickAddSchema = z.object({
  * The whole create path for the common case: a sentence and Enter (UC-22).
  *
  * Everything is defaulted and everything is editable afterwards on the row.
- * The paying side is deliberately left *unassigned* rather than guessed at:
- * most of the time the answer is "the fund, probably" and quietly writing that
- * down would put a number into the balances that nobody agreed to.
+ *
+ * **The paying side defaults to the pot (2026-08-12), and this reverses a rule
+ * that had been held on purpose.** It used to be left unassigned, on the
+ * argument that the answer is usually "the fund, probably" and that quietly
+ * writing down a *probably* puts a number nobody agreed to into everyone's
+ * balance. What that argument missed is the cost of the alternative: an amber
+ * "Who paid?" pill on every row means the state of a trip where nothing has
+ * gone wrong is a screen full of warnings, and a warning that fires on every
+ * row is one nobody reads. This product already assumes a pot — the whole
+ * settling-up panel settles each person against it — so the pot is not a guess,
+ * it is the default the group set up. Somebody who fronted a cost personally
+ * changes one dropdown, which is the same one gesture the old design demanded
+ * of *every* row.
+ *
+ * The trade is real and worth naming: a mistyped line now moves balances
+ * immediately rather than sitting inert until somebody finishes it, and the row
+ * belongs to whoever logged it (`mayChange`'s fund branch) rather than to the
+ * group. Both are recoverable in one edit; twelve amber pills were not.
  *
  * **A composer with a unit price, a quantity, a total, a payer and a note
  * briefly replaced this, and it was cut back the same day (2026-08-10).** The
@@ -504,14 +519,23 @@ export async function quickAddExpense(
     return fieldError("line", "Give it a name as well as a number.");
   }
 
+  // The pot pays, so the row is in the ledger the moment it has a number — and
+  // an expense in the ledger must carry shares that add up (the constraint
+  // trigger holds this even for a member writing straight to PostgREST). Equal
+  // across whoever is coming, the same split `assignPayer` computes when the
+  // dropdown is answered by hand.
+  const roster = await rosterOf(parsed.data.tripId);
+  const shares = amountCents === null ? [] : splitEqual(amountCents, roster.sharing);
+  const currency = await currencyOf(parsed.data.tripId);
+
   const supabase = await createClient();
   const { error } = await supabase.rpc("create_expense", {
     p_trip_id: parsed.data.tripId,
     p_description: description,
-    p_currency: await currencyOf(parsed.data.tripId),
+    p_currency: currency,
     p_split_type: "equal",
-    p_paid_from: "member",
-    p_shares: [],
+    p_paid_from: "fund",
+    p_shares: asJson(shares),
     p_amount_cents: amountCents ?? undefined,
     p_category: normaliseCategory(parsed.data.category) ?? undefined,
     // Stamped with the server's date. The board no longer shows a date at all,
@@ -528,7 +552,9 @@ export async function quickAddExpense(
     message:
       amountCents === null
         ? `Added "${description}" — add the amount when you know it.`
-        : `Added "${description}".`,
+        : // The split happened as a side effect of a gesture that never
+          // mentioned it, which is exactly the case `splitMessage` exists for.
+          `Added "${description}" — the pot paid. ${splitMessage(shares, roster, currency)}`,
   };
 }
 

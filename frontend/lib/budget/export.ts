@@ -1,6 +1,6 @@
 import type { ExpenseWithShares, MemberBalance } from "@/lib/data/types";
+import { displayNameOf } from "@/lib/auth/display";
 import { inLedger } from "@/lib/budget/ledger";
-import { FUND_ID, type Settlement } from "@/lib/settlement";
 import { formatCents, formatShortDate } from "@/lib/format";
 
 /**
@@ -17,41 +17,47 @@ import { formatCents, formatShortDate } from "@/lib/format";
  */
 
 /**
- * The settlement list as a message to paste into a group chat.
+ * The settling-up list as a message to paste into a group chat.
+ *
+ * **Built from the balances, against the pot, since 2026-08-11** — the same
+ * model the panel draws. It used to print `calculateSettlements`' simplified
+ * person-to-person graph, and the moment the screen stopped proposing those the
+ * copied message became a second, contradictory instruction: somebody would
+ * paste "Binh → Mai" into the group while the app told Binh to pay the pot. An
+ * export that disagrees with the page is worse than no export, which is the
+ * rule this whole file exists to keep.
  *
  * Names, not ids, and the amounts formatted the way the screen formats them.
- * The trailing line about the fund is only there when the fund is in it: the
- * one transfer people query at the end of a trip is "why does the fund owe me",
- * and answering it in the message is cheaper than answering it in the chat.
  */
 export function settlementSummary({
   tripName,
-  settlements,
-  nameById,
+  balances,
   currency,
 }: {
   tripName: string;
-  settlements: Settlement[];
-  nameById: Map<string, string>;
+  balances: MemberBalance[];
   currency: string;
 }): string {
   const lines = [`${tripName} — settling up`];
 
-  if (settlements.length === 0) {
+  const outstanding = balances.filter((balance) => balance.net !== 0);
+  if (outstanding.length === 0) {
     lines.push("Everyone is square. Nothing to transfer.");
     return lines.join("\n");
   }
 
-  for (const transfer of settlements) {
-    const from = nameById.get(transfer.from) ?? "Someone";
-    const to = nameById.get(transfer.to) ?? "Someone";
-    lines.push(`${from} → ${to}: ${formatCents(transfer.amountCents, currency)}`);
+  for (const balance of outstanding) {
+    const name = displayNameOf(balance.user);
+    const amount = formatCents(Math.abs(balance.net), currency);
+    lines.push(
+      balance.net > 0
+        ? `The pot pays ${name}: ${amount}`
+        : `${name} pays the pot: ${amount}`,
+    );
   }
 
-  if (settlements.some((t) => t.from === FUND_ID || t.to === FUND_ID)) {
-    lines.push("");
-    lines.push("“The fund” is the common pot — money left in it comes back out.");
-  }
+  lines.push("");
+  lines.push("“The pot” is the trip's common money — everyone settles with it.");
 
   return lines.join("\n");
 }

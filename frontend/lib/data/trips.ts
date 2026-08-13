@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import type { TripRole } from "@/lib/auth/roles";
 import { getUser } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
-import { describeCause } from "@/lib/forms";
+import { logCause } from "@/lib/forms";
 import { compareActivities } from "@/lib/timeline/reorder";
 import type { DayWithActivities, TripContext, TripSummary } from "@/lib/data/types";
 
@@ -37,7 +37,7 @@ export async function listTrips(): Promise<TripSummary[]> {
   // RLS returns an empty set for trips that aren't yours, so "no rows" is the
   // normal case and must stay silent. An `error` is different: a broken policy
   // would otherwise render as an innocent-looking empty dashboard.
-  if (error) console.error("[data:listTrips]", describeCause(error));
+  if (error) logCause("listTrips", error);
   if (!trips) return [];
 
   const roleByTrip = new Map(
@@ -77,7 +77,7 @@ const loadTripContext = cache(async function loadTripContext(
   // Same reasoning as listTrips: an empty result is a legitimate denial, an
   // error is a defect, and the 404 below hides both without this line.
   if (tripError || memberError) {
-    console.error("[data:getTripContext]", describeCause(tripError ?? memberError));
+    logCause("getTripContext", tripError ?? memberError);
   }
 
   // Both come back empty for a non-member, because both are behind
@@ -127,7 +127,7 @@ export async function getTripDays(tripId: string): Promise<DayWithActivities[]> 
     .eq("trip_id", tripId)
     .order("date", { ascending: true });
 
-  if (error) console.error("[data:getTripDays]", describeCause(error));
+  if (error) logCause("getTripDays", error);
 
   return (data ?? []).map((day) => ({
     ...day,
@@ -156,7 +156,7 @@ export async function listTripActivities(
     .eq("trip_id", tripId)
     .order("sort_order", { ascending: true });
 
-  if (error) console.error("[data:listTripActivities]", describeCause(error));
+  if (error) logCause("listTripActivities", error);
 
   return (data ?? []).map((activity) => ({
     id: activity.id,
@@ -186,7 +186,7 @@ export async function getUnscheduledActivities(
     .order("start_time", { ascending: true, nullsFirst: false })
     .order("sort_order", { ascending: true });
 
-  if (error) console.error("[data:getUnscheduledActivities]", describeCause(error));
+  if (error) logCause("getUnscheduledActivities", error);
 
   return data ?? [];
 }

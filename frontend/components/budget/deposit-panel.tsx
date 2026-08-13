@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { SubmitButton } from "@/components/shared/submit-button";
 import { displayNameOf } from "@/lib/auth/display";
 import type { FundContribution, MemberWithProfile } from "@/lib/data/types";
-import { formatCents, pluralize } from "@/lib/format";
+import { formatCents, parseAmountToCents, pluralize } from "@/lib/format";
 import { idleState } from "@/lib/forms";
 import { cn } from "@/lib/utils";
 
@@ -157,7 +157,41 @@ export function DepositRoster({
 }
 
 /**
+ * What one person's share comes to when a total is split between everyone.
+ *
+ * Rounded **up to a whole unit of currency**, for two reasons. A pot that
+ * rounds down is a pot that comes up short of the target it was set from, and
+ * the shortfall is invisible — it is spread across everybody as a rounding
+ * error nobody can see. And nobody collects a deposit of ₫6,666,666.67: asking
+ * for a figure with hundredths in it is asking for the transfer to be wrong.
+ *
+ * The cost is that `each × people` is a little more than the total that was
+ * typed, which is why the field prints the result of the division before it is
+ * saved rather than after. Over-collecting by a few thousand dong is the
+ * forgiving direction: the surplus is somebody's refund at the end, and the
+ * refund already falls out of the balances with no code behind it.
+ */
+export function splitDeposit(totalCents: number, people: number): number | null {
+  if (people <= 0 || totalCents <= 0) return null;
+  return Math.ceil(totalCents / people / 100) * 100;
+}
+
+/**
  * The target, as a field.
+ *
+ * **It takes a total as well as a per-head figure (2026-08-13).** Per head is
+ * still what gets stored and still what the roster compares against — that has
+ * not changed and must not, because it is the number each person is actually
+ * asked for, and because a stored total would have to be re-divided every time
+ * the roster moved, silently changing what everybody owed after some of them
+ * had already paid. What changed is that the organizer no longer has to do the
+ * division by hand: type what the pot needs, see `total ÷ people = each`, and
+ * the each is what is saved. Adding a member later leaves everyone's share
+ * where it was until somebody deliberately splits again, which is the same
+ * guarantee as before.
+ *
+ * Per head stays the default mode, and the label in that mode still begins
+ * "Deposit per person" — TC-K17 fills it by label.
  *
  * Submitted by hand rather than through `<form action={…}>`, for the reason
  * recorded on components/budget/expense-dialog.tsx: React resets a form once
@@ -166,12 +200,15 @@ export function DepositRoster({
 export function DepositField({
   tripId,
   depositPerHeadCents,
+  askedCount,
   currency,
   open,
   onOpen,
 }: {
   tripId: string;
   depositPerHeadCents: number | null;
+  /** Everyone being asked for a deposit — the roster minus anyone who is out. */
+  askedCount: number;
   currency: string;
   open: boolean;
   onOpen: (open: boolean) => void;
@@ -179,16 +216,40 @@ export function DepositField({
   const [value, setValue] = useState(
     depositPerHeadCents === null ? "" : String(depositPerHeadCents / 100),
   );
+  const [whole, setWhole] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+
+  // Only ever a preview. The stored column is per head in both modes, so this
+  // is the arithmetic being offered rather than a second thing to save.
+  const perHead = whole ? splitDeposit(parseAmountToCents(value) ?? 0, askedCount) : null;
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
 
+    // An empty box clears the target in both modes, so it is passed straight
+    // through rather than divided — `splitDeposit` would answer null and the
+    // action would never see the clear.
+    const deposit =
+      whole && value.trim() !== ""
+        ? perHead === null
+          ? ""
+          : String(perHead / 100)
+        : value;
+
+    if (whole && value.trim() !== "" && perHead === null) {
+      setError(
+        askedCount > 0
+          ? "That does not look like an amount."
+          : "Nobody is down as coming yet, so there is no one to split between.",
+      );
+      return;
+    }
+
     const formData = new FormData();
     formData.set("tripId", tripId);
-    formData.set("deposit", value);
+    formData.set("deposit", deposit);
 
     startTransition(async () => {
       const result = await setTripDeposit(idleState, formData);
@@ -224,13 +285,43 @@ export function DepositField({
       onSubmit={submit}
       className="grid gap-1.5 border-t border-border pt-3 first:border-t-0 first:pt-0"
     >
+      {/* Two buttons rather than a picker: there are exactly two of them, both
+          labels are two words, and a `Select` would hide one behind a click on
+          a control that is itself already behind a click. `aria-pressed` and
+          not `role="radio"` — these change what the box below means, they do
+          not submit anything. */}
+      <div className="flex items-center gap-1">
+        {[
+          { whole: false, label: "Per person" },
+          { whole: true, label: "Total" },
+        ].map((mode) => (
+          <Button
+            key={mode.label}
+            type="button"
+            size="sm"
+            variant={whole === mode.whole ? "secondary" : "ghost"}
+            aria-pressed={whole === mode.whole}
+            disabled={pending || (mode.whole && askedCount === 0)}
+            onClick={() => setWhole(mode.whole)}
+            className="h-7 rounded-full px-2.5 text-xs"
+          >
+            {mode.label}
+          </Button>
+        ))}
+      </div>
+
       <div className="flex items-end gap-2">
         <div className="grid flex-1 gap-1">
+          {/* The per-head label keeps its wording exactly: TC-K17 reaches this
+              box with `getByLabel(/^Deposit per person/)`, and the mode it
+              reaches it in is the default one. */}
           <label
             htmlFor="tripDeposit"
             className="text-xs font-medium text-muted-foreground"
           >
-            Deposit per person ({currency})
+            {whole
+              ? `Total in the pot (${currency})`
+              : `Deposit per person (${currency})`}
           </label>
           <Input
             autoFocus
@@ -239,7 +330,7 @@ export function DepositField({
             disabled={pending}
             onChange={(event) => setValue(event.target.value)}
             aria-invalid={error ? true : undefined}
-            placeholder="2tr"
+            placeholder={whole ? "20tr" : "2tr"}
             className="h-9"
           />
         </div>
@@ -248,13 +339,27 @@ export function DepositField({
         </SubmitButton>
       </div>
 
+      {/* One slot for all three, so switching mode or typing a total does not
+          push the panel below it around — the same rule the quick-add box
+          follows. */}
       {error ? (
         <p role="alert" className="text-xs text-destructive">
           {error}
         </p>
+      ) : whole && perHead !== null ? (
+        <p className="tabular text-xs text-muted-foreground" data-testid="deposit-split">
+          {formatCents(parseAmountToCents(value) ?? 0, currency)} ÷{" "}
+          {pluralize(askedCount, "person", "people")} ={" "}
+          <span className="font-medium text-foreground">
+            {formatCents(perHead, currency)}
+          </span>{" "}
+          each
+        </p>
       ) : (
         <p className="text-xs text-muted-foreground">
-          Leave it empty for no deposit.
+          {whole
+            ? "Split equally between everyone coming."
+            : "Empty means no deposit."}
         </p>
       )}
     </form>

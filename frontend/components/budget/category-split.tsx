@@ -6,13 +6,15 @@ import { cn } from "@/lib/utils";
 /**
  * What the money went on, as one bar and a short list.
  *
- * The screen answers "how much" (the meter), "when" (the day strip) and "who"
- * (the balances), and until now it answered "on what" only by letting you
- * filter to one category at a time and read the rows. The category board that
- * used to imply it was cut in the 2026-08-06 redesign — correctly, it cost a
- * whole drag-and-drop surface for the least frequent job on the page — but
- * nothing replaced the one thing it was genuinely good at, which was showing
- * the shape of a trip's spending at a glance.
+ * The screen answers "how much" (the meter above) and "who" (the balances), and
+ * the board answers "on what" one band at a time. This is the same rows as the
+ * board, cut the same way and sorted dearest-first, so the shape of a trip's
+ * spending is readable in one glance without scanning nine full-width bands in
+ * an order that is fixed rather than sized.
+ *
+ * **The percentage is the point of this list, not a footnote on it.** Every
+ * amount here is printed elsewhere; the proportion is not, which is why the
+ * share carries the row's ink and the amount sits behind it.
  *
  * **A stacked bar rather than a donut.** `categorySwatch` and `categoryBar`
  * return Tailwind class strings, and a donut needs raw colour values to build a
@@ -21,9 +23,9 @@ import { cn } from "@/lib/utils";
  * one place and something else in the other. A bar is the same six classes the
  * rest of the page already uses, in both themes, with no new tokens.
  *
- * It counts every **priced** row, drafts included, exactly like the day strip
- * and the committed total above it. Three figures on one card that disagreed
- * would read as a bug rather than as a distinction.
+ * It counts every **priced** row, drafts included, exactly like the board's band
+ * headings and the committed total above it. Three figures on one card that
+ * disagreed would read as a bug rather than as a distinction.
  */
 export function CategorySplit({
   categories,
@@ -67,7 +69,15 @@ export function CategorySplit({
   ];
 
   return (
-    <div className="grid gap-2" data-testid="category-split">
+    // A hairline above it, because this is where the card changes question:
+    // everything higher up is "how much", everything from here down is "on
+    // what". The rule is what lets the breakdown be the card's body rather than
+    // its footnote without giving it a heading of its own — a second heading
+    // inside a panel is how a rival card starts.
+    <div
+      className="grid gap-2 border-t border-border/70 pt-2.5"
+      data-testid="category-split"
+    >
       <div
         className="flex h-2 gap-0.5 overflow-hidden rounded-full"
         role="img"
@@ -97,17 +107,26 @@ export function CategorySplit({
             key={segment.key}
             data-testid="category-legend-row"
             data-category={segment.key}
-            className="flex items-baseline gap-2 text-[0.8125rem]"
+            className="flex items-baseline gap-2 text-sm"
           >
             <span
               aria-hidden
-              className={cn("size-2 shrink-0 self-center rounded-full", segment.fill)}
+              className={cn("size-2.5 shrink-0 self-center rounded-full", segment.fill)}
             />
             <span className="min-w-0 flex-1 truncate">{segment.label}</span>
-            <span className="tabular shrink-0 font-medium">
+            {/* The share is the ink and the amount is the gloss, which is the
+                reverse of how this row was first drawn. The amount was
+                `font-medium` in full ink and the percentage was 11px muted in a
+                `w-9` column — the smallest, greyest thing in the row. But the
+                total is printed twice already (the band heading on the board,
+                the committed figure two lines above); the *proportion* is the
+                one fact this list adds, and it was the one being whispered.
+                Both strings stay in the row, so a spec asserting either still
+                passes. */}
+            <span className="tabular shrink-0 text-xs text-muted-foreground">
               {formatCents(segment.cents, currency)}
             </span>
-            <span className="tabular w-9 shrink-0 text-right text-xs text-muted-foreground">
+            <span className="tabular w-10 shrink-0 text-right font-medium">
               {Math.round((segment.cents / total) * 100)}%
             </span>
           </li>

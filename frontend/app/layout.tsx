@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Be_Vietnam_Pro, Bricolage_Grotesque, IBM_Plex_Mono } from "next/font/google";
+import { Be_Vietnam_Pro, Bricolage_Grotesque, Manrope } from "next/font/google";
 import { Toaster } from "@/components/ui/sonner";
 import "./globals.css";
 
@@ -32,15 +32,34 @@ const sans = Be_Vietnam_Pro({
   weight: ["400", "500", "600", "700"],
 });
 
-// **The money font, not a code font.** `.tabular` in globals.css applies
-// `font-mono`, so this face renders every amount, date, day count and countdown
-// in the product — about fifty call sites. Monospaced by construction, so the
-// column alignment in BalancePanel and SpendMeter does not depend on a `tnum`
-// OpenType feature surviving Google's API.
-const mono = IBM_Plex_Mono({
-  variable: "--font-geist-mono",
+// **The money font. It is not monospaced any more, and that is the point.**
+//
+// `.tabular` in globals.css applies `font-mono`, so this face renders every
+// amount, date, day count and countdown in the product — about fifty call
+// sites. It was IBM Plex Mono, chosen so that column alignment came from the
+// metrics rather than from a `tnum` OpenType feature surviving Google's API.
+// The alignment argument was sound and the result was a typewriter: at 17px
+// semibold, `₫3,900,000` read as terminal output sitting in a soft rounded
+// product, and every date and countdown in the app read that way with it.
+//
+// Manrope is proportional with **real tabular figures**, measured rather than
+// assumed: at 100px/600, ten `1`s and ten `0`s both come to 620px with
+// `font-variant-numeric: tabular-nums`, against 422px for the same ten `1`s
+// without it — so the feature exists, it is doing work, and columns still line
+// up. **Re-measure before swapping this family again.** Be Vietnam Pro, the
+// body face, has no `tnum` at all (415px against 692px on the same probe),
+// which is what the mono was really protecting against: money must never fall
+// back to the body font.
+//
+// The variable is `--font-numeric` rather than the old `--font-geist-mono`
+// because the name would now be wrong twice over. The Tailwind token it feeds
+// is still `font-mono`, which is a built-in utility name and not a claim about
+// the face — `.tabular` and two chips (the logo, the member initials) are all
+// that reference it.
+const numeric = Manrope({
+  variable: "--font-numeric",
   subsets: ["latin", "latin-ext", "vietnamese"],
-  weight: ["400", "500", "600"],
+  weight: ["400", "500", "600", "700"],
 });
 
 // Display face — trip names and page headings only. Used with restraint.
@@ -88,7 +107,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${sans.variable} ${mono.variable} ${display.variable} h-full antialiased`}
+      className={`${sans.variable} ${numeric.variable} ${display.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
         {children}
